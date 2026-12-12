@@ -3,33 +3,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type User } from 'firebase/auth';
 import {
   AlertTriangle,
   CheckCircle2,
-  CloudUpload,
+  Database,
+  Download,
   FileCode2,
   Loader2,
   LogIn,
   LogOut,
+  Paperclip,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
+  bytesToBase64,
   isVerifiedAdminUser,
   publishGameUpdateToFirebase,
   signInAdminWithGoogle,
   signOutAdmin,
 } from '../firebase.ts';
+import { base64ToBlob, base64ToUint8Array } from '../game/liveAssets.ts';
 import type {
+  FirestoreUpdateFile,
   GameUpdateManifest,
+  GeneratedFileItem,
   GeneratedUpdatePayload,
-  UploadedUpdateFileMeta,
 } from '../game/types.ts';
 
 interface AdminUpdateModalProps {
@@ -40,7 +46,15 @@ interface AdminUpdateModalProps {
   getLiveContext: () => Record<string, unknown>;
 }
 
-type PipelineStage = 'idle' | 'gemini' | 'storage_firestore' | 'done' | 'error';
+type PipelineStage = 'idle' | 'gemini' | 'firestore' | 'done' | 'error';
+
+interface AttachedLocalFile {
+  id: string;
+  path: string;
+  mimeType: string;
+  base64: string;
+  sizeBytes: number;
+}
 
 interface ChatEntry {
   id: string;
@@ -51,8 +65,9 @@ interface ChatEntry {
   publishedVersion?: string;
   historyDocId?: string;
   notes?: string;
-  uploadedFiles?: UploadedUpdateFileMeta[];
-  storageWarning?: string;
+  files?: FirestoreUpdateFile[];
+  filesStorageMode?: 'document' | 'subcollection';
+  estimatedBytes?: number;
   patchJson?: string;
   errorDetail?: string;
 }
@@ -74,6 +89,97 @@ function nextPatchVersion(current: string | undefined): string {
   return '1.0.1';
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const FirestoreFilePreview: React.FC<{ file: FirestoreUpdateFile }> = ({ file }) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file.base64) {
+      setBlobUrl(null);
+      return;
+    }
+    const blob = base64ToBlob(file.base64, file.mimeType);
+    const url = URL.createObjectURL(blob);
+    setBlobUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file.base64, file.mimeType]);
+
+  const decodedText = useMemo(() => {
+    const lower = file.mimeType.toLowerCase();
+    if (!file.base64) return null;
+    if (lower.includes('json') || lower.startsWith('text/') || lower.includes('svg')) {
+      try {
+        return new TextDecoder('utf-8').decode(base64ToUint8Array(file.base64));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [file.base64, file.mimeType]);
+
+  const lowerMime = file.mimeType.toLowerCase();
+  const fileName = file.path.split('/').pop() || file.path;
+
+  return (
+    <li className="bg-slate-950/80 border border-slate-800 rounded px-2.5 py-2 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-slate-200 truncate">
+          <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="truncate">{file.path}</span>
+          <span className="text-[10px] text-slate-500 shrink-0">({file.mimeType})</span>
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] text-slate-400 font-tabular">
+            {formatBytes(file.sizeBytes ?? 0)}
+          </span>
+          {blobUrl && (
+            <a
+              href={blobUrl}
+              download={fileName}
+              className="text-[11px] text-amber-300 hover:underline flex items-center gap-1"
+            >
+              <Download className="w-3 h-3" />
+              <span>Baixar</span>
+            </a>
+          )}
+        </div>
+      </div>
+
+      {blobUrl && lowerMime.startsWith('image/') && (
+        <div className="p-2 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-center">
+          <img
+            src={blobUrl}
+            alt={file.path}
+            className="max-h-24 max-w-full object-contain"
+          />
+        </div>
+      )}
+
+      {blobUrl && lowerMime.startsWith('audio/') && !lowerMime.includes('midi') && (
+        <audio controls src={blobUrl} className="w-full h-8" />
+      )}
+
+      {decodedText !== null && (
+        <details className="text-[11px] text-slate-400">
+          <summary className="cursor-pointer hover:text-slate-200">
+            Ver conteúdo decodificado ({file.path})
+          </summary>
+          <pre className="mt-1.5 p-2 rounded bg-slate-900 text-sky-200 overflow-x-auto max-h-36">
+            {decodedText}
+          </pre>
+        </details>
+      )}
+    </li>
+  );
+};
+
 export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
   isOpen,
   onClose,
@@ -82,6 +188,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
   getLiveContext,
 }) => {
   const [promptInput, setPromptInput] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<AttachedLocalFile[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -90,12 +197,13 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
     {
       id: 'welcome',
       role: 'system',
-      text: 'Descreva uma alteração de física, regras, visual ou objetos de fase. O Gemini 3.5 Flash Lite gera o manifesto estruturado e envia diretamente para o Firebase Storage e Firestore.',
+      text: 'Descreva uma alteração de física, regras, visual ou objetos de fase, ou anexe sprites/áudios/JSON. O Gemini gera o manifesto e tudo é salvo em Base64 diretamente no Firestore (ou subcoleção acima de 700 KB) e aplicado ao vivo no jogo.',
       timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
 
   const listEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -135,13 +243,54 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
     setEntries(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
   };
 
+  const handleAttachFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const nextAttached: AttachedLocalFile[] = [];
+    for (let i = 0; i < fileList.length && attachedFiles.length + nextAttached.length < 8; i++) {
+      const f = fileList[i];
+      if (f.size > 700 * 1024) {
+        setStatusLabel(
+          `Arquivo "${f.name}" (${formatBytes(f.size)}) excede o limite de 700 KB por arquivo no Firestore.`
+        );
+        continue;
+      }
+      const buf = await f.arrayBuffer();
+      const base64 = bytesToBase64(new Uint8Array(buf));
+      const cleanName = f.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      nextAttached.push({
+        id: `${Date.now()}_${i}`,
+        path: `assets/${cleanName}`,
+        mimeType: f.type || 'application/octet-stream',
+        base64,
+        sizeBytes: f.size,
+      });
+    }
+
+    if (nextAttached.length > 0) {
+      setAttachedFiles(prev => [...prev, ...nextAttached]);
+      setStatusLabel(`${nextAttached.length} arquivo(s) anexado(s) pronto(s) para envio.`);
+    }
+    e.target.value = '';
+  };
+
   const handleSubmitPrompt = async (e: React.FormEvent) => {
     e.preventDefault();
     const prompt = promptInput.trim();
-    if (!prompt || isBusy || !authUser || !isAdmin) return;
+    if ((!prompt && attachedFiles.length === 0) || isBusy || !authUser || !isAdmin) return;
+
+    const currentAttachments = [...attachedFiles];
+    const effectivePrompt =
+      prompt ||
+      `Aplicar os ${currentAttachments.length} arquivo(s) anexado(s) ao jogo: ${currentAttachments
+        .map(f => `${f.path} (${f.mimeType})`)
+        .join(', ')}`;
 
     setPromptInput('');
+    setAttachedFiles([]);
     setIsBusy(true);
+
     const nowTime = new Date().toLocaleTimeString('pt-BR', {
       hour: '2-digit',
       minute: '2-digit',
@@ -155,7 +304,10 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
       {
         id: userEntryId,
         role: 'admin',
-        text: prompt,
+        text:
+          currentAttachments.length > 0
+            ? `${effectivePrompt} [Anexos: ${currentAttachments.map(a => a.path).join(', ')}]`
+            : effectivePrompt,
         timestamp: nowTime,
       },
       {
@@ -173,6 +325,13 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
       const liveContext = getLiveContext();
       const currentVersion = activeManifest?.version ?? '1.0.0';
 
+      const attachmentHint =
+        currentAttachments.length > 0
+          ? `\n\nArquivos anexados pelo administrador disponíveis em "files": ${currentAttachments
+              .map(a => `${a.path} (${a.mimeType}, ${formatBytes(a.sizeBytes)})`)
+              .join(', ')}. Referencie-os em patchData.visuals quando aplicável.`
+          : '';
+
       const response = await fetch('/api/admin/generate-update', {
         method: 'POST',
         headers: {
@@ -180,7 +339,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
-          prompt,
+          prompt: `${effectivePrompt}${attachmentHint}`,
           currentGameState: liveContext,
           currentVersion,
         }),
@@ -191,27 +350,46 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
         throw new Error(body.error || `Erro HTTP ${response.status} ao gerar patch com Gemini.`);
       }
 
-      setStatusLabel('Enviando arquivos para Firebase Storage e Firestore...');
+      // Merge user-attached binary/media Base64 files into generated files
+      const mergedFiles: GeneratedFileItem[] = Array.isArray(body.files) ? [...body.files] : [];
+      for (const att of currentAttachments) {
+        const idx = mergedFiles.findIndex(f => f.path === att.path);
+        const item: GeneratedFileItem = {
+          path: att.path,
+          content: att.base64,
+          contentType: att.mimeType,
+          encoding: 'base64',
+        };
+        if (idx >= 0) {
+          mergedFiles[idx] = item;
+        } else {
+          mergedFiles.unshift(item);
+        }
+      }
+      body.files = mergedFiles;
+
+      setStatusLabel('Convertendo arquivos para Base64 e salvando no Firestore...');
       updateEntry(sysEntryId, {
-        text: `Versão ${body.version} gerada pelo Gemini. Publicando no Firebase Storage e Firestore...`,
-        stage: 'storage_firestore',
+        text: `Versão ${body.version} gerada. Gravando manifesto e arquivos Base64 no Firestore...`,
+        stage: 'firestore',
       });
 
-      const published = await publishGameUpdateToFirebase(body, prompt);
+      const published = await publishGameUpdateToFirebase(body, effectivePrompt);
 
       setStatusLabel(
-        published.storageWarning
-          ? 'Patch publicado no Firestore (Storage pendente de ativação).'
-          : 'Atualização publicada e aplicada em tempo real.'
+        published.filesStorageMode === 'subcollection'
+          ? 'Atualização publicada na subcoleção do Firestore (> 700 KB) e aplicada ao vivo.'
+          : 'Atualização publicada no Firestore e aplicada em tempo real.'
       );
       updateEntry(sysEntryId, {
-        text: `Publicação concluída e aplicada ao jogo em execução.`,
+        text: 'Publicação concluída no Firestore e aplicada ao jogo em execução.',
         stage: 'done',
         publishedVersion: published.version,
         historyDocId: published.historyDocId,
         notes: body.notes,
-        uploadedFiles: published.uploadedFiles,
-        storageWarning: published.storageWarning,
+        files: published.files,
+        filesStorageMode: published.filesStorageMode,
+        estimatedBytes: published.estimatedBytes,
         patchJson: JSON.stringify(body.patchData, null, 2),
       });
     } catch (err) {
@@ -244,14 +422,14 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
         role: 'system',
         text: `Restaurando parâmetros padrão do jogo na versão ${targetVersion}...`,
         timestamp: nowTime,
-        stage: 'storage_firestore',
+        stage: 'firestore',
       },
     ]);
 
     try {
       const defaultPayload: GeneratedUpdatePayload = {
         version: targetVersion,
-        notes: 'Restauração dos parâmetros originais de física, jogabilidade e paleta visual.',
+        notes: 'Restauração dos parâmetros originais de física, jogabilidade, paleta visual e assets.',
         patchData: {
           physics: {
             topSpeed: 6.2,
@@ -293,18 +471,19 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
       );
 
       updateEntry(sysEntryId, {
-        text: 'Parâmetros originais restaurados e sincronizados via Firebase.',
+        text: 'Parâmetros originais restaurados e sincronizados via Firestore.',
         stage: 'done',
         publishedVersion: published.version,
         historyDocId: published.historyDocId,
         notes: defaultPayload.notes,
-        uploadedFiles: published.uploadedFiles,
-        storageWarning: published.storageWarning,
+        files: published.files,
+        filesStorageMode: published.filesStorageMode,
+        estimatedBytes: published.estimatedBytes,
         patchJson: JSON.stringify(defaultPayload.patchData, null, 2),
       });
     } catch (err) {
       updateEntry(sysEntryId, {
-        text: 'Falha ao restaurar parâmetros padrão no Firebase.',
+        text: 'Falha ao restaurar parâmetros padrão no Firestore.',
         stage: 'error',
         errorDetail: err instanceof Error ? err.message : String(err),
       });
@@ -325,7 +504,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                 Painel Admin de Updates ao Vivo
               </h2>
               <p className="text-xs text-slate-400 truncate">
-                Gemini 3.5 Flash Lite · Firebase Storage & Firestore · Versão ativa:{' '}
+                Gemini 3.5 Flash Lite · Firestore Base64 · Versão ativa:{' '}
                 <span className="font-tabular text-amber-300 font-semibold">
                   {activeManifest?.version ? `v${activeManifest.version}` : 'Original (base)'}
                 </span>
@@ -365,9 +544,10 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                 <span>Acesso Restrito ao Administrador</span>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Este painel permite gerar patches via Gemini 3.5 Flash Lite e publicá-los diretamente em{' '}
-                <code className="text-sky-300">game_updates/latest</code> e no Firebase Storage.
-                Entre com a conta Google autorizada para liberar o chat.
+                Este painel permite gerar patches via Gemini 3.5 Flash Lite e salvá-los diretamente
+                em <code className="text-sky-300">game_updates/latest</code> no Firestore (incluindo
+                sprites, áudio e JSON em Base64). Entre com a conta Google autorizada para liberar o
+                chat.
               </p>
               <p className="text-xs text-slate-400">
                 Conta configurada: <span className="text-slate-200">{ADMIN_EMAIL}</span>
@@ -460,13 +640,13 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
 
                     <p className="leading-relaxed">{entry.text}</p>
 
-                    {(entry.stage === 'gemini' || entry.stage === 'storage_firestore') && (
+                    {(entry.stage === 'gemini' || entry.stage === 'firestore') && (
                       <div className="flex items-center gap-2 text-xs text-sky-300 pt-1">
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                         <span>
                           {entry.stage === 'gemini'
                             ? 'Executando Gemini 3.5 Flash Lite...'
-                            : 'Gravando em Firebase Storage e Firestore...'}
+                            : 'Gravando manifesto e Base64 no Firestore...'}
                         </span>
                       </div>
                     )}
@@ -476,7 +656,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                         <div className="flex items-center gap-2 text-emerald-300 font-semibold">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
                           <span>
-                            Publicado no Firebase: v{entry.publishedVersion} (aplicado ao vivo)
+                            Publicado no Firestore: v{entry.publishedVersion} (aplicado ao vivo)
                           </span>
                         </div>
 
@@ -488,77 +668,41 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
 
                         <div className="text-slate-400 space-y-0.5">
                           <div>
-                            Firestore:{' '}
+                            Documentos:{' '}
                             <code className="text-sky-300">game_updates/latest</code> e{' '}
                             <code className="text-sky-300">game_updates/{entry.historyDocId}</code>
                           </div>
+                          <div>
+                            Modo de armazenamento:{' '}
+                            <span className="text-slate-200 font-medium">
+                              {entry.filesStorageMode === 'subcollection'
+                                ? `Subcoleção game_updates/${entry.historyDocId}/files (> 700 KB)`
+                                : 'Documento Firestore inline (<= 700 KB)'}
+                            </span>
+                            {typeof entry.estimatedBytes === 'number' && (
+                              <span className="text-slate-400 font-tabular">
+                                {' '}
+                                · {formatBytes(entry.estimatedBytes)}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
-                        {entry.storageWarning && (
-                          <div className="p-2.5 rounded bg-amber-950/50 border border-amber-700/60 text-amber-200 space-y-1">
-                            <div className="flex items-start gap-2">
-                              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                              <span className="break-words leading-relaxed">
-                                {entry.storageWarning}
-                              </span>
-                            </div>
-                            <a
-                              href="https://console.firebase.google.com/project/gen-lang-client-0068826282/storage"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-block text-[11px] text-amber-300 underline hover:text-amber-200 pl-6"
-                            >
-                              Abrir Firebase Storage no Console
-                            </a>
-                          </div>
-                        )}
-
-                        {entry.uploadedFiles && entry.uploadedFiles.length > 0 && (
-                          <div className="space-y-1">
+                        {entry.files && entry.files.length > 0 && (
+                          <div className="space-y-1.5">
                             <div className="flex items-center gap-1.5 text-slate-300 font-medium">
-                              <CloudUpload className="w-3.5 h-3.5 text-amber-400" />
+                              <Database className="w-3.5 h-3.5 text-amber-400" />
                               <span>
-                                Arquivos ({entry.uploadedFiles.length}{' '}
-                                {entry.uploadedFiles.length === 1 ? 'arquivo' : 'arquivos'})
+                                Assets Base64 no Firestore ({entry.files.length}{' '}
+                                {entry.files.length === 1 ? 'arquivo' : 'arquivos'})
                               </span>
                             </div>
-                            <ul className="space-y-1 pl-1">
-                              {entry.uploadedFiles.map(file => (
-                                <li
-                                  key={file.storagePath}
-                                  className="bg-slate-950/80 border border-slate-800 rounded px-2.5 py-1.5 space-y-1.5"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="flex items-center gap-1.5 text-slate-200 truncate">
-                                      <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                      <span className="truncate">{file.storagePath}</span>
-                                    </span>
-                                    {file.downloadUrl ? (
-                                      <a
-                                        href={file.downloadUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[11px] text-amber-300 hover:underline shrink-0"
-                                      >
-                                        Abrir Storage ({file.sizeBytes} B)
-                                      </a>
-                                    ) : (
-                                      <span className="text-[11px] text-slate-400 shrink-0">
-                                        Manifesto Firestore ({file.sizeBytes} B)
-                                      </span>
-                                    )}
-                                  </div>
-                                  {file.inlineText && (
-                                    <details className="text-[11px] text-slate-400">
-                                      <summary className="cursor-pointer hover:text-slate-200">
-                                        Ver conteúdo gerado ({file.path})
-                                      </summary>
-                                      <pre className="mt-1.5 p-2 rounded bg-slate-900 text-sky-200 overflow-x-auto max-h-36">
-                                        {file.inlineText}
-                                      </pre>
-                                    </details>
-                                  )}
-                                </li>
+                            <ul className="space-y-1.5 pl-1">
+                              {entry.files.map((file, idx) => (
+                                <FirestoreFilePreview
+                                  key={`${file.path}_${idx}`}
+                                  file={file}
+                                />
                               ))}
                             </ul>
                           </div>
@@ -589,7 +733,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
               <div ref={listEndRef} />
             </div>
 
-            {/* Quick Suggestions + Composer */}
+            {/* Quick Suggestions + Attachments + Composer */}
             <div className="p-4 border-t border-slate-800 bg-[#0d1424] space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {QUICK_PROMPTS.map((suggestion, idx) => (
@@ -605,19 +749,63 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                 ))}
               </div>
 
+              {attachedFiles.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {attachedFiles.map(att => (
+                    <div
+                      key={att.id}
+                      className="flex items-center gap-2 px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200"
+                    >
+                      <span className="truncate max-w-44">{att.path}</span>
+                      <span className="text-slate-400 font-tabular">
+                        {formatBytes(att.sizeBytes)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachedFiles(prev => prev.filter(item => item.id !== att.id))
+                        }
+                        aria-label={`Remover ${att.path}`}
+                        className="text-slate-400 hover:text-red-300 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <form onSubmit={handleSubmitPrompt} className="flex gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,audio/*,.json,.svg,.txt,.mid"
+                  onChange={handleAttachFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Anexar imagem, áudio ou JSON (convertido para Base64 no Firestore)"
+                  className="px-3 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Paperclip className="w-4 h-4" />
+                  <span className="hidden sm:inline text-xs">Anexar</span>
+                </button>
                 <input
                   type="text"
                   value={promptInput}
                   onChange={e => setPromptInput(e.target.value)}
                   disabled={isBusy}
                   maxLength={1500}
-                  placeholder="Ex: Aumente topSpeed para 8.5, mude o céu para noturno e gere assets/emblem.svg"
+                  placeholder="Ex: Aumente topSpeed para 8.5, mude o céu para noturno ou anexe sprites/áudios"
                   className="flex-1 px-3.5 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={isBusy || !promptInput.trim()}
+                  disabled={isBusy || (!promptInput.trim() && attachedFiles.length === 0)}
                   className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-bold text-white flex items-center gap-2 cursor-pointer whitespace-nowrap"
                 >
                   {isBusy ? (

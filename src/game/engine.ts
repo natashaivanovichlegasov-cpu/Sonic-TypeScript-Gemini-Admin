@@ -7,6 +7,11 @@ import { AchievementManager } from './achievements.ts';
 import { SoundEngine, SonicMusicTrack } from './audio.ts';
 import { CameraSystem } from './camera.ts';
 import { createSonicStage } from './levels.ts';
+import {
+  createEmptyAssetBundle,
+  hydrateManifestAssets,
+  LiveAssetBundle,
+} from './liveAssets.ts';
 import { ParticleSystem } from './particles.ts';
 import { getTopScore, updateTopScore } from './scoreboard.ts';
 import { SonicRenderer } from './sprites.ts';
@@ -125,7 +130,9 @@ export class SonicGameEngine {
 
   // Live Hot-Patch State from Firebase Firestore
   public activeUpdateManifest: GameUpdateManifest | null = null;
+  public liveAssets: LiveAssetBundle = createEmptyAssetBundle();
   private appliedStagePatchVersion: string | null = null;
+  private assetHydrationSeq: number = 0;
 
   // Callbacks to React UI
   public onStatsUpdate?: (stats: GameStats) => void;
@@ -175,6 +182,8 @@ export class SonicGameEngine {
   public applyLiveUpdate(manifest: GameUpdateManifest | null) {
     this.activeUpdateManifest = manifest;
     this.appliedStagePatchVersion = null;
+    const seq = ++this.assetHydrationSeq;
+
     if (manifest) {
       this.applyStageOverridesToCurrentStage(manifest.patchData);
       if (
@@ -183,7 +192,26 @@ export class SonicGameEngine {
       ) {
         this.lives = manifest.patchData.gameplay.startingLives;
       }
+
+      void hydrateManifestAssets(manifest.files || [], manifest.patchData.visuals).then(bundle => {
+        if (seq !== this.assetHydrationSeq) {
+          bundle.dispose();
+          return;
+        }
+        const prevBundle = this.liveAssets;
+        this.liveAssets = bundle;
+        this.renderer.setLiveAssets(bundle);
+        this.sound.setLiveAudioAssets(bundle.audiosByPath);
+        prevBundle.dispose();
+      });
+    } else {
+      const prevBundle = this.liveAssets;
+      this.liveAssets = createEmptyAssetBundle();
+      this.renderer.setLiveAssets(null);
+      this.sound.setLiveAudioAssets(new Map());
+      prevBundle.dispose();
     }
+
     this.emitStats();
   }
 

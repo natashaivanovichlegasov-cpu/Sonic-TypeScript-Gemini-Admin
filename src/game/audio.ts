@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { HydratedAudioAsset } from './liveAssets.ts';
 import { CustomMidiBgm, MidiBgmNote, midiNoteToFreq } from './midiBgm.ts';
 import { getSonicRepoMidi, SonicMidiTrack } from './midiRepo.ts';
 import {
@@ -108,6 +109,8 @@ export class SoundEngine {
   private currentBass: Array<[number, number]> = [];
   private musicStep: number = 0;
   private ringPanToggle: boolean = false;
+  private liveAudios: Map<string, HydratedAudioAsset> = new Map();
+  private activeLiveMusicAudio: HTMLAudioElement | null = null;
 
   private init() {
     if (this.ctx) return;
@@ -176,6 +179,9 @@ export class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
     }
+    if (this.activeLiveMusicAudio) {
+      this.activeLiveMusicAudio.volume = this.isMuted ? 0 : this.volume * 0.6;
+    }
   }
 
   public toggleMute(): boolean {
@@ -183,7 +189,51 @@ export class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
     }
+    if (this.activeLiveMusicAudio) {
+      this.activeLiveMusicAudio.volume = this.isMuted ? 0 : this.volume * 0.6;
+    }
     return this.isMuted;
+  }
+
+  public setLiveAudioAssets(audios: Map<string, HydratedAudioAsset>) {
+    if (this.activeLiveMusicAudio) {
+      try {
+        this.activeLiveMusicAudio.pause();
+        this.activeLiveMusicAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeLiveMusicAudio = null;
+    }
+    this.liveAudios = audios;
+    if (this.musicEnabled && !this.musicPaused && this.currentTrack !== 'none') {
+      this.playMusic(this.currentTrack, true);
+    }
+  }
+
+  private findLiveAudio(keywords: string[]): HydratedAudioAsset | null {
+    for (const [path, asset] of this.liveAudios.entries()) {
+      const mime = asset.mimeType.toLowerCase();
+      if (mime.includes('midi') || path.toLowerCase().endsWith('.mid')) continue;
+      const lower = path.toLowerCase();
+      if (keywords.some(kw => lower.includes(kw))) {
+        return asset;
+      }
+    }
+    return null;
+  }
+
+  private tryPlayLiveSfx(keywords: string[]): boolean {
+    const asset = this.findLiveAudio(keywords);
+    if (!asset) return false;
+    try {
+      const inst = asset.audio.cloneNode(true) as HTMLAudioElement;
+      inst.volume = this.isMuted ? 0 : Math.min(1, this.volume * 0.85);
+      void inst.play().catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public setTempoMultiplier(mult: number) {
@@ -225,12 +275,22 @@ export class SoundEngine {
       }
     });
     this.activeVoiceStops.clear();
+    if (this.activeLiveMusicAudio) {
+      try {
+        this.activeLiveMusicAudio.pause();
+        this.activeLiveMusicAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeLiveMusicAudio = null;
+    }
   }
 
   // --- AUTHENTIC SONIC GENESIS FM / PSG SOUND EFFECTS ---
 
   public playRing() {
     if (!this.sfxEnabled || this.isMuted) return;
+    if (this.tryPlayLiveSfx(['ring', 'anel'])) return;
     this.resume();
     if (!this.ctx || !this.sfxGain) return;
 
@@ -276,6 +336,7 @@ export class SoundEngine {
 
   public playJump() {
     if (!this.sfxEnabled || this.isMuted) return;
+    if (this.tryPlayLiveSfx(['jump', 'pulo'])) return;
     this.resume();
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
@@ -587,7 +648,11 @@ export class SoundEngine {
   // --- BACKGROUND MUSIC (MIDI + GENESIS FM SYNTHESIS) ---
 
   public playMusic(track: SonicMusicTrack, forceRestart: boolean = false) {
-    if (!forceRestart && this.currentTrack === track && (this.musicTimer !== null || this.midiTimer !== null)) {
+    if (
+      !forceRestart &&
+      this.currentTrack === track &&
+      (this.musicTimer !== null || this.midiTimer !== null || this.activeLiveMusicAudio !== null)
+    ) {
       return;
     }
     this.currentTrack = track;
@@ -595,6 +660,22 @@ export class SoundEngine {
     this.activeMidi = null;
 
     if (track === 'none' || !this.musicEnabled || this.musicPaused) return;
+
+    const liveMusic = this.findLiveAudio([track, 'bgm', 'music', 'theme']);
+    if (liveMusic) {
+      try {
+        const audio = liveMusic.audio;
+        audio.loop = track !== 'act_clear';
+        audio.currentTime = 0;
+        audio.volume = this.isMuted ? 0 : this.volume * 0.6;
+        this.activeLiveMusicAudio = audio;
+        void audio.play().catch(() => {});
+        return;
+      } catch {
+        this.activeLiveMusicAudio = null;
+      }
+    }
+
     this.resume();
 
     // Check if an authentic repository MIDI exists (Ice Cap Zone, Starman, Credits, Bonus!)

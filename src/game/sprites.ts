@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { LiveAssetBundle } from './liveAssets.ts';
 import {
   BadnikEntity,
   BossArena,
@@ -97,6 +98,12 @@ const THEME_PALETTES: Record<ZoneTheme, ThemePalette> = {
 };
 
 export class SonicRenderer {
+  private liveAssets: LiveAssetBundle | null = null;
+
+  public setLiveAssets(bundle: LiveAssetBundle | null) {
+    this.liveAssets = bundle;
+  }
+
   public drawParallaxBackground(
     ctx: CanvasRenderingContext2D,
     theme: ZoneTheme,
@@ -113,6 +120,16 @@ export class SonicRenderer {
     grad.addColorStop(1, visualOverride?.skyBottom || pal.skyBottom);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, viewW, viewH);
+
+    if (this.liveAssets?.backgroundImage?.image) {
+      const bgImg = this.liveAssets.backgroundImage.image;
+      if (bgImg.complete && bgImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.drawImage(bgImg, 0, 0, viewW, viewH);
+        ctx.restore();
+      }
+    }
 
     if (theme === 'green_hill') {
       // Drifting clouds
@@ -428,6 +445,13 @@ export class SonicRenderer {
   }
 
   public drawRingHollow(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number) {
+    if (this.liveAssets?.ringSprite?.image) {
+      const rImg = this.liveAssets.ringSprite.image;
+      if (rImg.complete && rImg.naturalWidth > 0) {
+        ctx.drawImage(rImg, Math.round(sx - 7), Math.round(sy - 7), 14, 14);
+        return;
+      }
+    }
     const phase = Math.floor(tick / 5) % 4;
     const widths = [12, 8, 3, 8];
     const w = widths[phase];
@@ -865,8 +889,14 @@ export class SonicRenderer {
       ctx.scale(-1, 1);
     }
 
+    const customPlayerImg = this.liveAssets?.playerSprite?.image;
     const isBall = state === 'jump' || state === 'roll' || state === 'spindash';
-    if (isBall) {
+    if (!isBall && customPlayerImg && customPlayerImg.complete && customPlayerImg.naturalWidth > 0) {
+      const ratio = customPlayerImg.naturalWidth / Math.max(1, customPlayerImg.naturalHeight);
+      const drawH = 34;
+      const drawW = Math.min(44, Math.max(24, Math.round(drawH * ratio)));
+      ctx.drawImage(customPlayerImg, -Math.round(drawW / 2), -Math.round(drawH / 2) - 1, drawW, drawH);
+    } else if (isBall) {
       const spinFrame = Math.floor(animTick / 2) % 4;
       const offsetY = state === 'spindash' ? 2 : 0;
       ctx.fillStyle = bodyPalette.dark;
@@ -1134,6 +1164,19 @@ export class SonicRenderer {
         ctx.fillRect(0, Math.max(0, wy), viewW, viewH - Math.max(0, wy));
         ctx.fillStyle = 'rgba(150, 235, 255, 0.7)';
         ctx.fillRect(0, wy, viewW, 2);
+      }
+    }
+
+    // Optional live banner/emblem SVG or image overlay
+    if (this.liveAssets?.bannerImage?.image) {
+      const bImg = this.liveAssets.bannerImage.image;
+      if (bImg.complete && bImg.naturalWidth > 0) {
+        const maxW = 72;
+        const maxH = 28;
+        const scale = Math.min(maxW / bImg.naturalWidth, maxH / bImg.naturalHeight, 1);
+        const w = Math.max(16, Math.round(bImg.naturalWidth * scale));
+        const h = Math.max(12, Math.round(bImg.naturalHeight * scale));
+        ctx.drawImage(bImg, viewW - w - 8, 8, w, h);
       }
     }
   }

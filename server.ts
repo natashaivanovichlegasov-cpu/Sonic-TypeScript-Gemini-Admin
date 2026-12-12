@@ -128,9 +128,9 @@ Regras:
 - Em "patchData", inclua somente os parâmetros que devem ser atualizados em tempo real no jogo em execução:
   - "physics": { "topSpeed" (padrão 6.2, intervalo 3..14), "gravity" (padrão 0.21875, intervalo 0.08..0.45), "jumpForce" (padrão -6.6, intervalo -11..-4), "spinDashBoost" (padrão 8.0, intervalo 5..14), "acceleration" (padrão 0.046875), "friction" (padrão 0.046875) }
   - "gameplay": { "startingLives" (1..99), "enemyScore" (50..1000), "ringValue" (1..10), "motd" (mensagem curta opcional no topo da fase) }
-  - "visuals": { "skyTop" (hex #RRGGBB), "skyBottom" (hex #RRGGBB), "hudAccent" (hex #RRGGBB), "bannerSvgPath" (caminho relativo em files se gerar um SVG) }
+  - "visuals": { "skyTop" (hex #RRGGBB), "skyBottom" (hex #RRGGBB), "hudAccent" (hex #RRGGBB), "bannerSvgPath" (caminho relativo em files se gerar um SVG), "backgroundImagePath" (caminho relativo em files para imagem de fundo), "playerSpritePath" (caminho relativo em files para sprite do personagem) }
   - "stageOverrides": lista opcional de overrides por fase ("green_hill_1", "green_hill_2", "marble_1", "ice_cap_1", "star_light_1"), podendo adicionar "timeLimitSec", "waterLevelY", "extraRings" ([{x,y}]), "extraMonitors" ([{x,y,content}]) onde content é "rings_10" | "shield_classic" | "shield_flame" | "shield_bubble" | "shield_lightning" | "speed_shoes" | "invincibility" | "extra_life", "extraSprings" ([{x,y,color,dir}]), e "extraBadniks" ([{kind,x,y,patrolRange}]) onde kind é "motobug" | "buzzbomber" | "chopper" | "crabmeat" | "orbinaut" | "caterkiller".
-- Em "files", retorne uma lista de novos arquivos/assets (texto, JSON, SVG ou Base64) quando a atualização exigir novos arquivos (ex.: "manifest.json", "assets/banner.svg", "config/balance.json"). Se não precisar de arquivos extras, inclua ao menos "manifest.json" com um resumo limpo em JSON para registro no Firebase Storage.
+- Em "files", retorne uma lista de novos arquivos/assets (texto, JSON, SVG ou Base64) com "path", "content" e "contentType" (mimeType) quando a atualização exigir novos arquivos (ex.: "manifest.json", "assets/banner.svg", "config/balance.json"). Se não precisar de arquivos extras, inclua ao menos "manifest.json" com um resumo limpo em JSON para registro no Firestore.
 - Nunca inclua caminhos locais como "/" inicial ou "..". Use caminhos relativos limpos como "assets/emblem.svg" ou "config/patch.json".`;
 
       const response = await ai.models.generateContent({
@@ -180,6 +180,8 @@ Regras:
                       skyBottom: { type: Type.STRING },
                       hudAccent: { type: Type.STRING },
                       bannerSvgPath: { type: Type.STRING },
+                      backgroundImagePath: { type: Type.STRING },
+                      playerSpritePath: { type: Type.STRING },
                     },
                   },
                   stageOverrides: {

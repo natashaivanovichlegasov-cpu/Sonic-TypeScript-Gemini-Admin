@@ -2,7 +2,7 @@
   "entities": {
     "GameUpdateManifest": {
       "title": "GameUpdateManifest",
-      "description": "Structured live update manifest, patchData configuration, and Storage asset references for Sonic TypeScript.",
+      "description": "Structured live update manifest, patchData configuration, and inline or subcollection Base64 asset references for Sonic TypeScript.",
       "type": "object",
       "properties": {
         "version": {
@@ -29,7 +29,19 @@
         },
         "files": {
           "type": "array",
-          "description": "Metadata references for files uploaded to Firebase Storage under updates/{version}/."
+          "description": "List of file objects ({ path, mimeType, base64, sizeBytes, subcollectionDocId }) stored inline or referencing the files subcollection."
+        },
+        "filesStorageMode": {
+          "type": "string",
+          "enum": ["document", "subcollection"],
+          "description": "Indicates whether file Base64 payloads are stored directly in the manifest document (<= 700 KB) or in the files subcollection (> 700 KB)."
+        },
+        "filesSourceDocId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent game_updates document ID holding the files subcollection when filesStorageMode is subcollection."
         },
         "authorUid": {
           "type": "string",
@@ -56,6 +68,51 @@
         "authorUid",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "GameUpdateFile": {
+      "title": "GameUpdateFile",
+      "description": "Individual Base64 asset stored in the game_updates/{updateId}/files subcollection when total update payload exceeds 700 KB.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "base64": {
+          "type": "string",
+          "maxLength": 950000
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "path",
+        "mimeType",
+        "base64",
+        "sizeBytes",
+        "orderIndex",
+        "authorUid",
+        "createdAt"
       ]
     },
     "AdminUser": {
@@ -86,6 +143,12 @@
         "$ref": "#/entities/GameUpdateManifest"
       },
       "description": "Stores the active 'latest' game update manifest and versioned historical release documents."
+    },
+    "/game_updates/{updateId}/files/{fileId}": {
+      "schema": {
+        "$ref": "#/entities/GameUpdateFile"
+      },
+      "description": "Stores Base64 update file chunks when the total update payload exceeds 700 KB."
     },
     "/admins/{adminUid}": {
       "schema": {

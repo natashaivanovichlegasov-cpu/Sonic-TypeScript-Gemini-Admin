@@ -328,6 +328,8 @@ export interface LiveVisualPatch {
   skyBottom?: string;
   hudAccent?: string;
   bannerSvgPath?: string;
+  backgroundImagePath?: string;
+  playerSpritePath?: string;
 }
 
 export interface LiveStageOverride {
@@ -361,14 +363,12 @@ export interface GeneratedUpdatePayload {
   files: GeneratedFileItem[];
 }
 
-export interface UploadedUpdateFileMeta {
+export interface FirestoreUpdateFile {
   path: string;
-  storagePath: string;
-  downloadUrl: string;
-  contentType: string;
-  sizeBytes: number;
-  storedIn?: 'firebase_storage' | 'firestore_fallback';
-  inlineText?: string;
+  mimeType: string;
+  base64: string;
+  sizeBytes?: number;
+  subcollectionDocId?: string;
 }
 
 export interface GameUpdateManifest {
@@ -376,7 +376,10 @@ export interface GameUpdateManifest {
   notes: string;
   promptSummary?: string;
   patchData: LivePatchData;
-  files: UploadedUpdateFileMeta[];
+  files: FirestoreUpdateFile[];
+  filesStorageMode?: 'document' | 'subcollection';
+  filesSourceDocId?: string;
   authorUid: string;
 }
+
 

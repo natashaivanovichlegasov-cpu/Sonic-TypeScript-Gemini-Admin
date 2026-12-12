@@ -22,26 +22,22 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import {
-  getDownloadURL,
-  getStorage,
-  ref as storageRef,
-  uploadString,
-} from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
+  FirestoreUpdateFile,
   GameUpdateManifest,
+  GeneratedFileItem,
   GeneratedUpdatePayload,
   LivePatchData,
-  UploadedUpdateFileMeta,
 } from './game/types.ts';
 
 export const ADMIN_EMAIL = 'natashaivanovichlegasov@gmail.com';
+export const FIRESTORE_INLINE_LIMIT_BYTES = 700 * 1024; // 700 KB
+const MAX_SINGLE_FILE_RAW_BYTES = 700 * 1024; // Keeps single subcollection doc well below 1 MiB
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const storage = getStorage(app);
 
 export enum OperationType {
   CREATE = 'create',
@@ -135,15 +131,102 @@ function sanitizeVersion(raw: string): string {
   return cleaned || `1.0.${Date.now() % 10000}`;
 }
 
-function sanitizeRelativeStoragePath(rawPath: string, index: number): string {
+function sanitizeRelativeFilePath(rawPath: string, index: number): string {
   const normalized = rawPath
     .replace(/\\/g, '/')
     .replace(/^\/+/, '')
     .split('/')
     .filter(seg => seg && seg !== '.' && seg !== '..')
     .map(seg => seg.replace(/[^a-zA-Z0-9._-]/g, '_'))
-    .join('/');
+    .join('/')
+    .slice(0, 256);
   return normalized || `asset_${index}.txt`;
+}
+
+function inferMimeTypeFromPath(relPath: string): string {
+  const lower = relPath.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.webm')) return 'audio/webm';
+  if (lower.endsWith('.mid') || lower.endsWith('.midi')) return 'audio/midi';
+  if (lower.endsWith('.json')) return 'application/json';
+  return 'text/plain; charset=utf-8';
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function textToBase64(text: string): string {
+  return bytesToBase64(new TextEncoder().encode(text));
+}
+
+function estimateBase64DecodedBytes(b64: string): number {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return 0;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+}
+
+function normalizeFileToFirestoreObject(
+  file: GeneratedFileItem,
+  index: number
+): FirestoreUpdateFile {
+  const path = sanitizeRelativeFilePath(file.path, index);
+  let mimeType = (file.contentType || '').trim();
+  let base64 = '';
+
+  const rawContent = file.content ?? '';
+  if (rawContent.startsWith('data:')) {
+    const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?(?:;(base64))?,(.*)$/s.exec(rawContent);
+    if (match) {
+      if (!mimeType && match[1]) {
+        mimeType = match[1].trim();
+      }
+      if (match[2] === 'base64') {
+        base64 = match[3].replace(/\s+/g, '');
+      } else {
+        base64 = textToBase64(decodeURIComponent(match[3]));
+      }
+    } else {
+      base64 = textToBase64(rawContent);
+    }
+  } else if (file.encoding?.toLowerCase() === 'base64') {
+    base64 = rawContent.replace(/\s+/g, '');
+  } else {
+    base64 = textToBase64(rawContent);
+  }
+
+  if (!mimeType) {
+    mimeType = inferMimeTypeFromPath(path);
+  }
+  mimeType = mimeType.slice(0, 128);
+
+  const sizeBytes = estimateBase64DecodedBytes(base64);
+  if (sizeBytes > MAX_SINGLE_FILE_RAW_BYTES || base64.length > 950000) {
+    throw new Error(
+      `O arquivo "${path}" (${Math.round(sizeBytes / 1024)} KB) excede o limite de 700 KB por documento da subcoleção do Firestore.`
+    );
+  }
+
+  return {
+    path,
+    mimeType,
+    base64,
+    sizeBytes,
+  };
 }
 
 function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
@@ -199,26 +282,17 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
     if (typeof raw.visuals.bannerSvgPath === 'string') {
       out.visuals.bannerSvgPath = raw.visuals.bannerSvgPath.trim().slice(0, 120);
     }
+    if (typeof raw.visuals.backgroundImagePath === 'string') {
+      out.visuals.backgroundImagePath = raw.visuals.backgroundImagePath.trim().slice(0, 120);
+    }
+    if (typeof raw.visuals.playerSpritePath === 'string') {
+      out.visuals.playerSpritePath = raw.visuals.playerSpritePath.trim().slice(0, 120);
+    }
   }
   if (Array.isArray(raw.stageOverrides)) {
     out.stageOverrides = raw.stageOverrides.slice(0, 5);
   }
   return out;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error(label)), ms);
-    promise
-      .then(val => {
-        window.clearTimeout(timer);
-        resolve(val);
-      })
-      .catch(err => {
-        window.clearTimeout(timer);
-        reject(err);
-      });
-  });
 }
 
 export async function publishGameUpdateToFirebase(
@@ -227,8 +301,9 @@ export async function publishGameUpdateToFirebase(
 ): Promise<{
   version: string;
   historyDocId: string;
-  uploadedFiles: UploadedUpdateFileMeta[];
-  storageWarning?: string;
+  files: FirestoreUpdateFile[];
+  filesStorageMode: 'document' | 'subcollection';
+  estimatedBytes: number;
 }> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminUser(user)) {
@@ -241,97 +316,44 @@ export async function publishGameUpdateToFirebase(
   const patchData = sanitizePatchData(payload.patchData);
 
   const rawFiles = Array.isArray(payload.files) ? payload.files.slice(0, 16) : [];
-  const uploadedFiles: UploadedUpdateFileMeta[] = [];
-  let storageUnavailable = false;
-  let storageWarning: string | undefined;
-  let totalInlineBytes = 0;
+  const fileObjects: FirestoreUpdateFile[] = [];
 
   for (let i = 0; i < rawFiles.length; i++) {
     const file = rawFiles[i];
     if (!file || typeof file.content !== 'string' || !file.path) continue;
-    const relPath = sanitizeRelativeStoragePath(file.path, i);
-    const fullStoragePath = `updates/${version}/${relPath}`;
-    const fileRef = storageRef(storage, fullStoragePath);
-
-    const contentType =
-      file.contentType ||
-      (relPath.endsWith('.svg')
-        ? 'image/svg+xml'
-        : relPath.endsWith('.json')
-        ? 'application/json'
-        : 'text/plain; charset=utf-8');
-
-    const isDataUrl = file.content.startsWith('data:');
-    const isBase64 = file.encoding?.toLowerCase() === 'base64';
-
-    if (!storageUnavailable) {
-      try {
-        await withTimeout(
-          uploadString(
-            fileRef,
-            file.content,
-            isDataUrl ? 'data_url' : isBase64 ? 'base64' : 'raw',
-            { contentType }
-          ),
-          10000,
-          'Tempo limite excedido ao conectar ao Firebase Storage.'
-        );
-        const downloadUrl = await withTimeout(
-          getDownloadURL(fileRef),
-          8000,
-          'Tempo limite excedido ao obter URL do Firebase Storage.'
-        );
-
-        uploadedFiles.push({
-          path: relPath,
-          storagePath: fullStoragePath,
-          downloadUrl,
-          contentType,
-          sizeBytes: file.content.length,
-          storedIn: 'firebase_storage',
-        });
-        continue;
-      } catch (storageErr) {
-        storageUnavailable = true;
-        const rawMsg = storageErr instanceof Error ? storageErr.message : String(storageErr);
-        const bucketName = firebaseConfig.storageBucket || `${firebaseConfig.projectId}.firebasestorage.app`;
-        if (
-          rawMsg.includes('storage/unknown') ||
-          rawMsg.includes('storage/bucket-not-found') ||
-          rawMsg.includes('storage/project-not-found')
-        ) {
-          storageWarning = `O bucket Firebase Storage (${bucketName}) ainda não foi ativado no Console do Firebase (erro 404 / storage/unknown). Ative o Storage no Console do Firebase para salvar os arquivos diretamente em updates/${version}/. O patch e os metadados foram publicados no Firestore normalmente.`;
-        } else if (rawMsg.includes('storage/unauthorized')) {
-          storageWarning = `Sem permissão de escrita nas regras do Firebase Storage (${bucketName}) para updates/${version}/. Revise as regras do Storage no Console do Firebase. O patch foi publicado no Firestore normalmente.`;
-        } else {
-          storageWarning = `Falha no envio ao Firebase Storage (${rawMsg}). O patch foi publicado no Firestore normalmente.`;
-        }
-      }
-    }
-
-    const canEmbedInline =
-      !isBase64 &&
-      !isDataUrl &&
-      file.content.length <= 16384 &&
-      totalInlineBytes + file.content.length <= 49152;
-    if (canEmbedInline) {
-      totalInlineBytes += file.content.length;
-    }
-
-    uploadedFiles.push({
-      path: relPath,
-      storagePath: fullStoragePath,
-      downloadUrl: '',
-      contentType,
-      sizeBytes: file.content.length,
-      storedIn: 'firestore_fallback',
-      ...(canEmbedInline ? { inlineText: file.content } : {}),
-    });
+    fileObjects.push(normalizeFileToFirestoreObject(file, i));
   }
 
   const historyDocId = `v_${version.replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 128);
 
-  // Write historical version document
+  const estimatedBytes = new TextEncoder().encode(
+    JSON.stringify({
+      version,
+      notes,
+      promptSummary: cleanSummary,
+      patchData,
+      files: fileObjects,
+      authorUid: user.uid,
+    })
+  ).length;
+
+  const useSubcollection =
+    fileObjects.length > 0 && estimatedBytes > FIRESTORE_INLINE_LIMIT_BYTES;
+  const filesStorageMode: 'document' | 'subcollection' = useSubcollection
+    ? 'subcollection'
+    : 'document';
+
+  const manifestFiles: FirestoreUpdateFile[] = useSubcollection
+    ? fileObjects.map((f, idx) => ({
+        path: f.path,
+        mimeType: f.mimeType,
+        base64: '',
+        sizeBytes: f.sizeBytes ?? estimateBase64DecodedBytes(f.base64),
+        subcollectionDocId: `f_${idx}`,
+      }))
+    : fileObjects;
+
+  // 1. Write historical version document first (required parent for Master Gate if subcollection is used)
   const historyPath = `game_updates/${historyDocId}`;
   try {
     await setDoc(doc(db, 'game_updates', historyDocId), {
@@ -339,7 +361,9 @@ export async function publishGameUpdateToFirebase(
       notes,
       promptSummary: cleanSummary,
       patchData,
-      files: uploadedFiles,
+      files: manifestFiles,
+      filesStorageMode,
+      ...(useSubcollection ? { filesSourceDocId: historyDocId } : {}),
       authorUid: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -348,38 +372,126 @@ export async function publishGameUpdateToFirebase(
     handleFirestoreError(err, OperationType.CREATE, historyPath);
   }
 
-  // Write or update 'latest' live document
+  // 2. If > 700 KB, store each { path, mimeType, base64 } file in game_updates/{historyDocId}/files/{fileId}
+  if (useSubcollection) {
+    for (let i = 0; i < fileObjects.length; i++) {
+      const fileObj = fileObjects[i];
+      const fileDocId = `f_${i}`;
+      const subPath = `game_updates/${historyDocId}/files/${fileDocId}`;
+      try {
+        await setDoc(doc(db, 'game_updates', historyDocId, 'files', fileDocId), {
+          path: fileObj.path,
+          mimeType: fileObj.mimeType,
+          base64: fileObj.base64,
+          sizeBytes: fileObj.sizeBytes ?? estimateBase64DecodedBytes(fileObj.base64),
+          orderIndex: i,
+          authorUid: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, subPath);
+      }
+    }
+  }
+
+  // 3. Publish/update 'latest' live document last so active listeners see complete subcollection data immediately
   const latestPath = 'game_updates/latest';
   const latestRef = doc(db, 'game_updates', 'latest');
   try {
     const existingSnap = await getDoc(latestRef);
+    const baseFields = {
+      version,
+      notes,
+      promptSummary: cleanSummary,
+      patchData,
+      files: manifestFiles,
+      filesStorageMode,
+      ...(useSubcollection ? { filesSourceDocId: historyDocId } : {}),
+      authorUid: user.uid,
+      updatedAt: serverTimestamp(),
+    };
     if (existingSnap.exists()) {
-      await updateDoc(latestRef, {
-        version,
-        notes,
-        promptSummary: cleanSummary,
-        patchData,
-        files: uploadedFiles,
-        authorUid: user.uid,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(latestRef, baseFields);
     } else {
       await setDoc(latestRef, {
-        version,
-        notes,
-        promptSummary: cleanSummary,
-        patchData,
-        files: uploadedFiles,
-        authorUid: user.uid,
+        ...baseFields,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, latestPath);
   }
 
-  return { version, historyDocId, uploadedFiles, storageWarning };
+  return {
+    version,
+    historyDocId,
+    files: fileObjects,
+    filesStorageMode,
+    estimatedBytes,
+  };
+}
+
+async function hydrateManifestFiles(
+  data: Partial<GameUpdateManifest>,
+  docId: string
+): Promise<FirestoreUpdateFile[]> {
+  const rawFiles = Array.isArray(data.files) ? data.files : [];
+  if (data.filesStorageMode !== 'subcollection') {
+    return rawFiles.map((f, idx) => {
+      const legacy = f as FirestoreUpdateFile & {
+        contentType?: string;
+        inlineText?: string;
+      };
+      const path = legacy.path || `asset_${idx}.txt`;
+      const mimeType = legacy.mimeType || legacy.contentType || inferMimeTypeFromPath(path);
+      const base64 =
+        typeof legacy.base64 === 'string' && legacy.base64
+          ? legacy.base64
+          : typeof legacy.inlineText === 'string'
+          ? textToBase64(legacy.inlineText)
+          : '';
+      return {
+        path,
+        mimeType,
+        base64,
+        sizeBytes: legacy.sizeBytes ?? estimateBase64DecodedBytes(base64),
+        subcollectionDocId: legacy.subcollectionDocId,
+      };
+    });
+  }
+
+  const sourceDocId = data.filesSourceDocId || docId;
+  const hydrated = await Promise.all(
+    rawFiles.map(async (f, idx) => {
+      const subId = f.subcollectionDocId || `f_${idx}`;
+      if (f.base64) return f;
+      const subPath = `game_updates/${sourceDocId}/files/${subId}`;
+      try {
+        const snap = await getDoc(doc(db, 'game_updates', sourceDocId, 'files', subId));
+        if (snap.exists()) {
+          const subData = snap.data() as Partial<FirestoreUpdateFile>;
+          return {
+            path: subData.path || f.path || `asset_${idx}.txt`,
+            mimeType: subData.mimeType || f.mimeType || 'application/octet-stream',
+            base64: subData.base64 || '',
+            sizeBytes: subData.sizeBytes ?? f.sizeBytes,
+            subcollectionDocId: subId,
+          };
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, subPath);
+      }
+      return {
+        path: f.path || `asset_${idx}.txt`,
+        mimeType: f.mimeType || 'application/octet-stream',
+        base64: '',
+        sizeBytes: f.sizeBytes ?? 0,
+        subcollectionDocId: subId,
+      };
+    })
+  );
+
+  return hydrated;
 }
 
 export function subscribeToLatestGameUpdate(
@@ -388,24 +500,38 @@ export function subscribeToLatestGameUpdate(
 ): () => void {
   const latestPath = 'game_updates/latest';
   const latestRef = doc(db, 'game_updates', 'latest');
+  let seq = 0;
+
   return onSnapshot(
     latestRef,
     snapshot => {
+      const currentSeq = ++seq;
       if (!snapshot.exists()) {
         onUpdate(null);
         return;
       }
       const data = snapshot.data() as Partial<GameUpdateManifest>;
-      if (data && typeof data.version === 'string' && data.patchData) {
-        onUpdate({
-          version: data.version,
-          notes: data.notes || '',
-          promptSummary: data.promptSummary,
-          patchData: data.patchData,
-          files: Array.isArray(data.files) ? data.files : [],
-          authorUid: data.authorUid || '',
-        });
+      if (!data || typeof data.version !== 'string' || !data.patchData) {
+        return;
       }
+
+      void hydrateManifestFiles(data, snapshot.id)
+        .then(files => {
+          if (currentSeq !== seq) return;
+          onUpdate({
+            version: data.version!,
+            notes: data.notes || '',
+            promptSummary: data.promptSummary,
+            patchData: data.patchData!,
+            files,
+            filesStorageMode: data.filesStorageMode ?? 'document',
+            filesSourceDocId: data.filesSourceDocId,
+            authorUid: data.authorUid || '',
+          });
+        })
+        .catch(err => {
+          onError?.(err instanceof Error ? err : new Error(String(err)));
+        });
     },
     error => {
       try {

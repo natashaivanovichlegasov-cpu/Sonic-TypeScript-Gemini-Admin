@@ -50,6 +50,8 @@ service cloud.firestore {
           'promptSummary',
           'patchData',
           'files',
+          'filesStorageMode',
+          'filesSourceDocId',
           'authorUid',
           'createdAt',
           'updatedAt'
@@ -62,6 +64,8 @@ service cloud.firestore {
         data.notes.size() >= 1 &&
         data.notes.size() <= 2000 &&
         (!('promptSummary' in data) || (data.promptSummary is string && data.promptSummary.size() <= 500)) &&
+        (!('filesStorageMode' in data) || (data.filesStorageMode is string && (data.filesStorageMode == 'document' || data.filesStorageMode == 'subcollection'))) &&
+        (!('filesSourceDocId' in data) || (data.filesSourceDocId is string && isValidId(data.filesSourceDocId))) &&
         data.patchData is map &&
         data.patchData.keys().size() <= 16 &&
         data.files is list &&
@@ -71,6 +75,44 @@ service cloud.firestore {
         data.authorUid == request.auth.uid &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidGameUpdateFile(data) {
+      return data.keys().hasAll([
+          'path',
+          'mimeType',
+          'base64',
+          'sizeBytes',
+          'orderIndex',
+          'authorUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'path',
+          'mimeType',
+          'base64',
+          'sizeBytes',
+          'orderIndex',
+          'authorUid',
+          'createdAt'
+        ]) &&
+        data.path is string &&
+        data.path.size() >= 1 &&
+        data.path.size() <= 256 &&
+        data.mimeType is string &&
+        data.mimeType.size() >= 1 &&
+        data.mimeType.size() <= 128 &&
+        data.base64 is string &&
+        data.base64.size() <= 950000 &&
+        data.sizeBytes is number &&
+        data.sizeBytes >= 0 &&
+        data.sizeBytes <= 750000 &&
+        data.orderIndex is number &&
+        data.orderIndex >= 0 &&
+        data.orderIndex <= 100 &&
+        data.authorUid is string &&
+        data.authorUid == request.auth.uid &&
+        data.createdAt is timestamp;
     }
 
     function isValidAdminUser(data, adminUid) {
@@ -107,6 +149,8 @@ service cloud.firestore {
           'promptSummary',
           'patchData',
           'files',
+          'filesStorageMode',
+          'filesSourceDocId',
           'authorUid',
           'updatedAt'
         ]) &&
@@ -114,6 +158,41 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(updateId);
+
+      // Subcollection for Base64 update files when total update size exceeds 700 KB
+      match /files/{fileId} {
+        allow get: if isValidId(updateId) &&
+          isValidId(fileId) &&
+          exists(/databases/$(database)/documents/game_updates/$(updateId));
+        allow list: if isAdmin() &&
+          exists(/databases/$(database)/documents/game_updates/$(updateId));
+
+        allow create: if isAdmin() &&
+          isValidId(updateId) &&
+          isValidId(fileId) &&
+          isValidGameUpdateFile(incoming()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/game_updates/$(updateId));
+
+        allow update: if isAdmin() &&
+          isValidId(updateId) &&
+          isValidId(fileId) &&
+          isValidGameUpdateFile(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'path',
+            'mimeType',
+            'base64',
+            'sizeBytes',
+            'orderIndex'
+          ]) &&
+          incoming().authorUid == existing().authorUid &&
+          incoming().createdAt == existing().createdAt &&
+          exists(/databases/$(database)/documents/game_updates/$(updateId));
+
+        allow delete: if isAdmin() &&
+          isValidId(updateId) &&
+          isValidId(fileId);
+      }
     }
 
     // Admin registry
