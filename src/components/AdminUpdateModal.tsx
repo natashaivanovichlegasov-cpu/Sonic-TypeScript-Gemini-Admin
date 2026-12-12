@@ -52,6 +52,7 @@ interface ChatEntry {
   historyDocId?: string;
   notes?: string;
   uploadedFiles?: UploadedUpdateFileMeta[];
+  storageWarning?: string;
   patchJson?: string;
   errorDetail?: string;
 }
@@ -198,7 +199,11 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
 
       const published = await publishGameUpdateToFirebase(body, prompt);
 
-      setStatusLabel('Atualização publicada e aplicada em tempo real.');
+      setStatusLabel(
+        published.storageWarning
+          ? 'Patch publicado no Firestore (Storage pendente de ativação).'
+          : 'Atualização publicada e aplicada em tempo real.'
+      );
       updateEntry(sysEntryId, {
         text: `Publicação concluída e aplicada ao jogo em execução.`,
         stage: 'done',
@@ -206,6 +211,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
         historyDocId: published.historyDocId,
         notes: body.notes,
         uploadedFiles: published.uploadedFiles,
+        storageWarning: published.storageWarning,
         patchJson: JSON.stringify(body.patchData, null, 2),
       });
     } catch (err) {
@@ -293,6 +299,7 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
         historyDocId: published.historyDocId,
         notes: defaultPayload.notes,
         uploadedFiles: published.uploadedFiles,
+        storageWarning: published.storageWarning,
         patchJson: JSON.stringify(defaultPayload.patchData, null, 2),
       });
     } catch (err) {
@@ -487,12 +494,31 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                           </div>
                         </div>
 
+                        {entry.storageWarning && (
+                          <div className="p-2.5 rounded bg-amber-950/50 border border-amber-700/60 text-amber-200 space-y-1">
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                              <span className="break-words leading-relaxed">
+                                {entry.storageWarning}
+                              </span>
+                            </div>
+                            <a
+                              href="https://console.firebase.google.com/project/gen-lang-client-0068826282/storage"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-block text-[11px] text-amber-300 underline hover:text-amber-200 pl-6"
+                            >
+                              Abrir Firebase Storage no Console
+                            </a>
+                          </div>
+                        )}
+
                         {entry.uploadedFiles && entry.uploadedFiles.length > 0 && (
                           <div className="space-y-1">
                             <div className="flex items-center gap-1.5 text-slate-300 font-medium">
                               <CloudUpload className="w-3.5 h-3.5 text-amber-400" />
                               <span>
-                                Firebase Storage ({entry.uploadedFiles.length}{' '}
+                                Arquivos ({entry.uploadedFiles.length}{' '}
                                 {entry.uploadedFiles.length === 1 ? 'arquivo' : 'arquivos'})
                               </span>
                             </div>
@@ -500,20 +526,38 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                               {entry.uploadedFiles.map(file => (
                                 <li
                                   key={file.storagePath}
-                                  className="flex items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded px-2.5 py-1.5"
+                                  className="bg-slate-950/80 border border-slate-800 rounded px-2.5 py-1.5 space-y-1.5"
                                 >
-                                  <span className="flex items-center gap-1.5 text-slate-200 truncate">
-                                    <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                    <span className="truncate">{file.storagePath}</span>
-                                  </span>
-                                  <a
-                                    href={file.downloadUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-[11px] text-amber-300 hover:underline shrink-0"
-                                  >
-                                    Abrir ({file.sizeBytes} B)
-                                  </a>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="flex items-center gap-1.5 text-slate-200 truncate">
+                                      <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                      <span className="truncate">{file.storagePath}</span>
+                                    </span>
+                                    {file.downloadUrl ? (
+                                      <a
+                                        href={file.downloadUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[11px] text-amber-300 hover:underline shrink-0"
+                                      >
+                                        Abrir Storage ({file.sizeBytes} B)
+                                      </a>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400 shrink-0">
+                                        Manifesto Firestore ({file.sizeBytes} B)
+                                      </span>
+                                    )}
+                                  </div>
+                                  {file.inlineText && (
+                                    <details className="text-[11px] text-slate-400">
+                                      <summary className="cursor-pointer hover:text-slate-200">
+                                        Ver conteúdo gerado ({file.path})
+                                      </summary>
+                                      <pre className="mt-1.5 p-2 rounded bg-slate-900 text-sky-200 overflow-x-auto max-h-36">
+                                        {file.inlineText}
+                                      </pre>
+                                    </details>
+                                  )}
                                 </li>
                               ))}
                             </ul>

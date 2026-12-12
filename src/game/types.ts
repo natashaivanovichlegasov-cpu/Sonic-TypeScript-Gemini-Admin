@@ -367,6 +367,8 @@ export interface UploadedUpdateFileMeta {
   downloadUrl: string;
   contentType: string;
   sizeBytes: number;
+  storedIn?: 'firebase_storage' | 'firestore_fallback';
+  inlineText?: string;
 }
 
 export interface GameUpdateManifest {

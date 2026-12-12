@@ -206,6 +206,21 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
   return out;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(label)), ms);
+    promise
+      .then(val => {
+        window.clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(err => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 export async function publishGameUpdateToFirebase(
   payload: GeneratedUpdatePayload,
   promptSummary: string
@@ -213,6 +228,7 @@ export async function publishGameUpdateToFirebase(
   version: string;
   historyDocId: string;
   uploadedFiles: UploadedUpdateFileMeta[];
+  storageWarning?: string;
 }> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminUser(user)) {
@@ -226,6 +242,9 @@ export async function publishGameUpdateToFirebase(
 
   const rawFiles = Array.isArray(payload.files) ? payload.files.slice(0, 16) : [];
   const uploadedFiles: UploadedUpdateFileMeta[] = [];
+  let storageUnavailable = false;
+  let storageWarning: string | undefined;
+  let totalInlineBytes = 0;
 
   for (let i = 0; i < rawFiles.length; i++) {
     const file = rawFiles[i];
@@ -245,20 +264,68 @@ export async function publishGameUpdateToFirebase(
     const isDataUrl = file.content.startsWith('data:');
     const isBase64 = file.encoding?.toLowerCase() === 'base64';
 
-    await uploadString(
-      fileRef,
-      file.content,
-      isDataUrl ? 'data_url' : isBase64 ? 'base64' : 'raw',
-      { contentType }
-    );
-    const downloadUrl = await getDownloadURL(fileRef);
+    if (!storageUnavailable) {
+      try {
+        await withTimeout(
+          uploadString(
+            fileRef,
+            file.content,
+            isDataUrl ? 'data_url' : isBase64 ? 'base64' : 'raw',
+            { contentType }
+          ),
+          10000,
+          'Tempo limite excedido ao conectar ao Firebase Storage.'
+        );
+        const downloadUrl = await withTimeout(
+          getDownloadURL(fileRef),
+          8000,
+          'Tempo limite excedido ao obter URL do Firebase Storage.'
+        );
+
+        uploadedFiles.push({
+          path: relPath,
+          storagePath: fullStoragePath,
+          downloadUrl,
+          contentType,
+          sizeBytes: file.content.length,
+          storedIn: 'firebase_storage',
+        });
+        continue;
+      } catch (storageErr) {
+        storageUnavailable = true;
+        const rawMsg = storageErr instanceof Error ? storageErr.message : String(storageErr);
+        const bucketName = firebaseConfig.storageBucket || `${firebaseConfig.projectId}.firebasestorage.app`;
+        if (
+          rawMsg.includes('storage/unknown') ||
+          rawMsg.includes('storage/bucket-not-found') ||
+          rawMsg.includes('storage/project-not-found')
+        ) {
+          storageWarning = `O bucket Firebase Storage (${bucketName}) ainda não foi ativado no Console do Firebase (erro 404 / storage/unknown). Ative o Storage no Console do Firebase para salvar os arquivos diretamente em updates/${version}/. O patch e os metadados foram publicados no Firestore normalmente.`;
+        } else if (rawMsg.includes('storage/unauthorized')) {
+          storageWarning = `Sem permissão de escrita nas regras do Firebase Storage (${bucketName}) para updates/${version}/. Revise as regras do Storage no Console do Firebase. O patch foi publicado no Firestore normalmente.`;
+        } else {
+          storageWarning = `Falha no envio ao Firebase Storage (${rawMsg}). O patch foi publicado no Firestore normalmente.`;
+        }
+      }
+    }
+
+    const canEmbedInline =
+      !isBase64 &&
+      !isDataUrl &&
+      file.content.length <= 16384 &&
+      totalInlineBytes + file.content.length <= 49152;
+    if (canEmbedInline) {
+      totalInlineBytes += file.content.length;
+    }
 
     uploadedFiles.push({
       path: relPath,
       storagePath: fullStoragePath,
-      downloadUrl,
+      downloadUrl: '',
       contentType,
       sizeBytes: file.content.length,
+      storedIn: 'firestore_fallback',
+      ...(canEmbedInline ? { inlineText: file.content } : {}),
     });
   }
 
@@ -312,7 +379,7 @@ export async function publishGameUpdateToFirebase(
     handleFirestoreError(err, OperationType.WRITE, latestPath);
   }
 
-  return { version, historyDocId, uploadedFiles };
+  return { version, historyDocId, uploadedFiles, storageWarning };
 }
 
 export function subscribeToLatestGameUpdate(
