@@ -178,6 +178,12 @@ export class SonicGameEngine {
         ringValue: gameplay?.ringValue ?? 1,
         motd: gameplay?.motd ?? '',
       },
+      visuals: {
+        renderScale:
+          this.activeUpdateManifest?.patchData?.visuals?.renderScale ??
+          this.activeUpdateManifest?.patchData?.renderScale ??
+          1,
+      },
     };
   }
 

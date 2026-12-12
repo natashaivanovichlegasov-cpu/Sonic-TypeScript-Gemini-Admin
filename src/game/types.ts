@@ -335,6 +335,7 @@ export interface LiveVisualPatch {
   particleScale?: number;
   particleColor?: string;
   ringParticleColor?: string;
+  renderScale?: number;
   bannerSvgPath?: string;
   backgroundImagePath?: string;
   playerSpritePath?: string;
@@ -361,6 +362,7 @@ export interface LiveStageOverride {
 }
 
 export interface LivePatchData {
+  renderScale?: number;
   physics?: LivePhysicsPatch;
   gameplay?: LiveGameplayPatch;
   visuals?: LiveVisualPatch;

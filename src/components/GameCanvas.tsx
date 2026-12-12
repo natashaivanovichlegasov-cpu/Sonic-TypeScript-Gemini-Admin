@@ -86,6 +86,14 @@ export const GameCanvas: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [activeManifest, setActiveManifest] = useState<GameUpdateManifest | null>(null);
+  const activeManifestRef = useRef<GameUpdateManifest | null>(null);
+  const [devicePixelRatio, setDevicePixelRatio] = useState<number>(() => {
+    try {
+      return Math.max(1, window.devicePixelRatio || 1);
+    } catch {
+      return 1;
+    }
+  });
   const [livePatchBanner, setLivePatchBanner] = useState<{
     version: string;
     title: string | null;
@@ -156,6 +164,7 @@ export const GameCanvas: React.FC = () => {
 
     const unsubUpdates = subscribeToLatestGameUpdate(
       manifest => {
+        activeManifestRef.current = manifest;
         setActiveManifest(manifest);
         engine.applyLiveUpdate(manifest);
         if (manifest && lastNotifiedVersionRef.current !== manifest.version) {
@@ -176,9 +185,15 @@ export const GameCanvas: React.FC = () => {
       }
     );
 
+    const updateDpr = () => {
+      setDevicePixelRatio(Math.max(1, window.devicePixelRatio || 1));
+    };
+    window.addEventListener('resize', updateDpr);
+
     return () => {
       unsubAuth();
       unsubUpdates();
+      window.removeEventListener('resize', updateDpr);
     };
   }, [engine]);
 
@@ -317,10 +332,24 @@ export const GameCanvas: React.FC = () => {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (canvas && ctx) {
-        if (canvas.width !== engine.viewWidth || canvas.height !== engine.viewHeight) {
-          canvas.width = engine.viewWidth;
-          canvas.height = engine.viewHeight;
+        const rawPatchScale =
+          activeManifestRef.current?.patchData?.visuals?.renderScale ??
+          activeManifestRef.current?.patchData?.renderScale;
+        const patchScale =
+          typeof rawPatchScale === 'number' && Number.isFinite(rawPatchScale)
+            ? Math.max(1, Math.min(4, rawPatchScale))
+            : 1;
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const effectiveScale = Math.min(8, Math.round(patchScale * dpr * 100) / 100);
+        const targetW = Math.max(1, Math.round(engine.viewWidth * effectiveScale));
+        const targetH = Math.max(1, Math.round(engine.viewHeight * effectiveScale));
+
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
         }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.scale(effectiveScale, effectiveScale);
         ctx.imageSmoothingEnabled = false;
         engine.render(ctx);
       }
@@ -388,6 +417,26 @@ export const GameCanvas: React.FC = () => {
   };
 
   const canvasAspectClass = settings.widescreen ? 'aspect-[400/224]' : 'aspect-[320/224]';
+  const logicalWidth = settings.widescreen ? 400 : 320;
+  const logicalHeight = 224;
+  const rawPatchRenderScale =
+    activeManifest?.patchData?.visuals?.renderScale ??
+    activeManifest?.patchData?.renderScale;
+  const patchRenderScale =
+    typeof rawPatchRenderScale === 'number' && Number.isFinite(rawPatchRenderScale)
+      ? Math.max(1, Math.min(4, rawPatchRenderScale))
+      : 1;
+  const effectiveRenderScale = Math.min(
+    8,
+    Math.round(patchRenderScale * devicePixelRatio * 100) / 100
+  );
+  const bufferWidth = Math.max(1, Math.round(logicalWidth * effectiveRenderScale));
+  const bufferHeight = Math.max(1, Math.round(logicalHeight * effectiveRenderScale));
+  const effectiveScaleText = Number.isInteger(effectiveRenderScale)
+    ? `${effectiveRenderScale}x`
+    : `${effectiveRenderScale.toFixed(1)}x`;
+  const effectiveResolutionLabel =
+    effectiveRenderScale > 1 ? `HD ${effectiveScaleText}` : effectiveScaleText;
   const canAccessAdminPanel = devModeEnabled || isVerifiedAdminUser(authUser);
 
   return (
@@ -465,6 +514,9 @@ export const GameCanvas: React.FC = () => {
             stats={stats}
             screenState={screenState}
             isMuted={isMuted}
+            effectiveRenderScale={effectiveRenderScale}
+            bufferWidth={bufferWidth}
+            bufferHeight={bufferHeight}
             onToggleMute={handleToggleMute}
             onTogglePause={() => engine.togglePause()}
           />
@@ -475,7 +527,10 @@ export const GameCanvas: React.FC = () => {
               {stats.activePatchVersion && (
                 <span className="font-tabular font-bold text-amber-200">
                   UPDATE v{stats.activePatchVersion}
-                  {stats.activePatchTitle ? ` · ${stats.activePatchTitle}` : ''}
+                  {stats.activePatchTitle ? ` · ${stats.activePatchTitle}` : ''} ·{' '}
+                  <span className="text-sky-300">
+                    {effectiveResolutionLabel} ({bufferWidth}×{bufferHeight})
+                  </span>
                 </span>
               )}
               {stats.motd && <span className="text-slate-300 truncate max-w-xl">{stats.motd}</span>}
@@ -486,8 +541,8 @@ export const GameCanvas: React.FC = () => {
           <div className={`relative w-full ${canvasAspectClass} bg-black overflow-hidden`}>
             <canvas
               ref={canvasRef}
-              width={settings.widescreen ? 400 : 320}
-              height={224}
+              width={bufferWidth}
+              height={bufferHeight}
               className="pixel-canvas w-full h-full block"
             />
 

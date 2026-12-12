@@ -232,6 +232,9 @@ function normalizeFileToFirestoreObject(
 function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
   if (!raw || typeof raw !== 'object') return {};
   const out: LivePatchData = {};
+  if (typeof raw.renderScale === 'number' && Number.isFinite(raw.renderScale)) {
+    out.renderScale = Math.max(1, Math.min(4, raw.renderScale));
+  }
   if (raw.physics && typeof raw.physics === 'object') {
     out.physics = {};
     if (typeof raw.physics.topSpeed === 'number' && Number.isFinite(raw.physics.topSpeed)) {
@@ -290,6 +293,9 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
     }
     if (typeof raw.visuals.ringParticleColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.ringParticleColor)) {
       out.visuals.ringParticleColor = raw.visuals.ringParticleColor;
+    }
+    if (typeof raw.visuals.renderScale === 'number' && Number.isFinite(raw.visuals.renderScale)) {
+      out.visuals.renderScale = Math.max(1, Math.min(4, raw.visuals.renderScale));
     }
     if (typeof raw.visuals.bannerSvgPath === 'string') {
       out.visuals.bannerSvgPath = raw.visuals.bannerSvgPath.trim().slice(0, 120);

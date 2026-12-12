@@ -11,6 +11,9 @@ interface RetroHUDProps {
   stats: GameStats;
   screenState: GameScreenState;
   isMuted: boolean;
+  effectiveRenderScale: number;
+  bufferWidth: number;
+  bufferHeight: number;
   onToggleMute: () => void;
   onTogglePause: () => void;
 }
@@ -19,6 +22,9 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
   stats,
   screenState,
   isMuted,
+  effectiveRenderScale,
+  bufferWidth,
+  bufferHeight,
   onToggleMute,
   onTogglePause,
 }) => {
@@ -37,6 +43,12 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
       : stats.shield === 'classic'
       ? 'ESCUDO'
       : null;
+
+  const scaleFormatted = Number.isInteger(effectiveRenderScale)
+    ? `${effectiveRenderScale}x`
+    : `${effectiveRenderScale.toFixed(1)}x`;
+  const resolutionLabel =
+    effectiveRenderScale > 1 ? `HD ${scaleFormatted}` : scaleFormatted;
 
   return (
     <div className="w-full bg-[#0e1526] border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 select-none">
@@ -82,11 +94,17 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
 
       <div className="flex items-center gap-3 text-xs text-slate-300">
         {stats.activePatchVersion && (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/50 text-amber-200 font-tabular text-[11px] font-semibold">
+          <div
+            title={`Resolução interna do canvas: ${bufferWidth}×${bufferHeight}px`}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/50 text-amber-200 font-tabular text-[11px] font-semibold whitespace-nowrap shrink-0"
+          >
             <span>v{stats.activePatchVersion}</span>
             {stats.activePatchTitle && (
               <span className="hidden sm:inline text-amber-100">· {stats.activePatchTitle}</span>
             )}
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-200 font-bold">
+              {resolutionLabel}
+            </span>
           </div>
         )}
 

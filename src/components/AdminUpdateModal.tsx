@@ -94,9 +94,9 @@ function isUnavailable503(status: number, message: string): boolean {
 }
 
 const QUICK_PROMPTS = [
-  'Aumente topSpeed para 8.4, reduza gravidade para 0.17 e defina motd "TURBO LIVE ATIVO", gerando também assets/turbo-badge.svg',
+  'Ative alta resolução HiDPI com renderScale: 2 (HD 2x), aumente topSpeed para 8.0 e defina motd "MODO HD 2X ATIVO"',
   'Adicione 8 anéis extras e um monitor de invencibilidade perto do início de green_hill_1 (x: 340, y: 270)',
-  'Deixe o céu de entardecer (#1e1b4b para #f97316), mude startingLives para 5 e gere config/sunset-preset.json',
+  'Deixe o céu de entardecer (#1e1b4b para #f97316), mude renderScale para 3 (HD 3x) e gere config/sunset-preset.json',
 ];
 
 function buildSunsetVisualPresetPayload(currentVersion: string | undefined): GeneratedUpdatePayload {
@@ -107,8 +107,9 @@ function buildSunsetVisualPresetPayload(currentVersion: string | undefined): Gen
 
   return {
     version,
-    notes: `v${version} (evolução da ${currentVersion || '1.0.4'}): céu alterado para pôr do sol roxo/laranja (#2e1065 -> #fb923c) com disco solar; partículas de pulo e coleta de anéis ampliadas (2.2x) em magenta e dourado; mola vermelha, plataforma móvel dourada e arco de anéis extras adicionados no início da Green Hill Act 1; indicador "UPDATE APLICADO" com versão e título exibido no HUD e canvas.`,
+    notes: `v${version} (evolução da ${currentVersion || '1.0.4'}): resolução HiDPI 2x (renderScale: 2) com pixel art nítido; céu alterado para pôr do sol roxo/laranja (#2e1065 -> #fb923c) com disco solar; partículas de pulo e coleta de anéis ampliadas (2.2x) em magenta e dourado; mola vermelha, plataforma móvel dourada e arco de anéis extras no início da Green Hill Act 1.`,
     patchData: {
+      renderScale: 2,
       physics: {
         topSpeed: 7.6,
         gravity: 0.2,
@@ -119,10 +120,11 @@ function buildSunsetVisualPresetPayload(currentVersion: string | undefined): Gen
         startingLives: 5,
         enemyScore: 150,
         ringValue: 1,
-        motd: `PATCH v${version} ATIVO · PÔR DO SOL TURBO EM GREEN HILL`,
+        motd: `PATCH v${version} ATIVO · HD 2X + PÔR DO SOL TURBO`,
       },
       visuals: {
-        updateTitle: 'Pôr do Sol Turbo',
+        updateTitle: 'Pôr do Sol HD',
+        renderScale: 2,
         skyTop: '#2e1065',
         skyBottom: '#fb923c',
         hudAccent: '#fb923c',
