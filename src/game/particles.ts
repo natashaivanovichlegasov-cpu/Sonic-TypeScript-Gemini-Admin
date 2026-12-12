@@ -63,10 +63,17 @@ export class ParticleSystem {
     }
   }
 
-  public emitRingSparkle(x: number, y: number, color: string = '#fff468') {
-    for (let i = 0; i < 6; i++) {
-      const angle = (Math.PI * 2 * i) / 6 + Math.random() * 0.4;
-      const spd = 1.1 + Math.random() * 1.3;
+  public emitRingSparkle(
+    x: number,
+    y: number,
+    color: string = '#fff468',
+    scale: number = 1
+  ) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    const count = safeScale > 1.3 ? 8 : 6;
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+      const spd = (1.1 + Math.random() * 1.3) * (0.85 + safeScale * 0.25);
       this.particles.push({
         type: 'ring_sparkle',
         x,
@@ -74,15 +81,47 @@ export class ParticleSystem {
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
         life: 0,
-        maxLife: 16 + Math.floor(Math.random() * 6),
-        size: 3,
+        maxLife: Math.round((16 + Math.floor(Math.random() * 6)) * (safeScale > 1.4 ? 1.25 : 1)),
+        size: Math.max(2, Math.round(3 * safeScale)),
         color: i % 2 === 0 ? color : '#ffffff',
       });
     }
   }
 
-  public emitSpinDashDust(x: number, y: number, facing: 'left' | 'right', count: number = 2) {
+  public emitJumpDust(
+    x: number,
+    y: number,
+    color: string = '#e8ecf8',
+    scale: number = 1
+  ) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    const count = safeScale > 1.3 ? 8 : 5;
+    for (let i = 0; i < count; i++) {
+      const spread = (i / Math.max(1, count - 1) - 0.5) * 2.8;
+      this.particles.push({
+        type: 'spindash_dust',
+        x: x + spread * 4,
+        y: y + 10,
+        vx: spread * (0.9 + safeScale * 0.25),
+        vy: -0.4 - Math.random() * 0.9,
+        life: 0,
+        maxLife: Math.round(14 + Math.random() * 6),
+        size: Math.max(2, Math.round((3 + Math.random() * 2) * safeScale)),
+        color: i % 2 === 0 ? color : '#ffffff',
+      });
+    }
+  }
+
+  public emitSpinDashDust(
+    x: number,
+    y: number,
+    facing: 'left' | 'right',
+    count: number = 2,
+    color: string = '#e8ecf8',
+    scale: number = 1
+  ) {
     const dir = facing === 'right' ? -1 : 1;
+    const safeScale = Math.max(0.5, Math.min(4, scale));
     for (let i = 0; i < count; i++) {
       this.particles.push({
         type: 'spindash_dust',
@@ -92,8 +131,8 @@ export class ParticleSystem {
         vy: -0.35 - Math.random() * 0.65,
         life: 0,
         maxLife: 14 + Math.floor(Math.random() * 6),
-        size: 4 + Math.floor(Math.random() * 3),
-        color: '#e8ecf8',
+        size: Math.max(2, Math.round((4 + Math.floor(Math.random() * 3)) * safeScale)),
+        color,
       });
     }
   }

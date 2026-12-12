@@ -133,6 +133,8 @@ export class SonicGameEngine {
   public liveAssets: LiveAssetBundle = createEmptyAssetBundle();
   private appliedStagePatchVersion: string | null = null;
   private assetHydrationSeq: number = 0;
+  private updateNoticeFrames: number = 0;
+  private lastBannerVersion: string | null = null;
 
   // Callbacks to React UI
   public onStatsUpdate?: (stats: GameStats) => void;
@@ -185,6 +187,10 @@ export class SonicGameEngine {
     const seq = ++this.assetHydrationSeq;
 
     if (manifest) {
+      if (this.lastBannerVersion !== manifest.version) {
+        this.lastBannerVersion = manifest.version;
+        this.updateNoticeFrames = 360; // 6 seconds prominent canvas banner
+      }
       this.applyStageOverridesToCurrentStage(manifest.patchData);
       if (
         manifest.patchData.gameplay?.startingLives &&
@@ -205,6 +211,8 @@ export class SonicGameEngine {
         prevBundle.dispose();
       });
     } else {
+      this.lastBannerVersion = null;
+      this.updateNoticeFrames = 0;
       const prevBundle = this.liveAssets;
       this.liveAssets = createEmptyAssetBundle();
       this.renderer.setLiveAssets(null);
@@ -216,11 +224,19 @@ export class SonicGameEngine {
   }
 
   private applyStageOverridesToCurrentStage(patch: LivePatchData) {
-    if (!this.stage || !patch.stageOverrides) return;
+    if (!this.stage) return;
     const ver = this.activeUpdateManifest?.version ?? 'live';
     if (this.appliedStagePatchVersion === `${this.stage.id}_${ver}`) return;
     this.appliedStagePatchVersion = `${this.stage.id}_${ver}`;
 
+    // Remove previously injected live-override entities (id >= 90000) before applying new patch
+    this.stage.rings = this.stage.rings.filter(r => r.id < 90000);
+    this.stage.monitors = this.stage.monitors.filter(m => m.id < 90000);
+    this.stage.springs = this.stage.springs.filter(sp => sp.id < 90000);
+    this.stage.badniks = this.stage.badniks.filter(b => b.id < 90000);
+    this.stage.platforms = this.stage.platforms.filter(p => p.id < 90000);
+
+    if (!patch.stageOverrides) return;
     const override = patch.stageOverrides.find(s => s.stageId === this.stage.id);
     if (!override) return;
 
@@ -231,7 +247,7 @@ export class SonicGameEngine {
       this.stage.waterLevelY = override.waterLevelY;
     }
 
-    let nextId = 90000 + Math.floor(Math.random() * 1000);
+    let nextId = 90000;
     if (Array.isArray(override.extraRings)) {
       for (const r of override.extraRings.slice(0, 40)) {
         this.stage.rings.push({ id: nextId++, x: r.x, y: r.y, collected: false });
@@ -281,6 +297,26 @@ export class SonicGameEngine {
           timer: 0,
           shootCooldown: 90,
           phase: 0,
+        });
+      }
+    }
+    if (Array.isArray(override.extraPlatforms)) {
+      for (const pl of override.extraPlatforms.slice(0, 10)) {
+        this.stage.platforms.push({
+          id: nextId++,
+          x: pl.x,
+          y: pl.y,
+          width: Math.max(24, Math.min(180, pl.width || 64)),
+          height: Math.max(8, Math.min(32, pl.height || 12)),
+          originX: pl.x,
+          originY: pl.y,
+          axis: pl.axis === 'x' ? 'x' : 'y',
+          amplitude: Math.max(0, Math.min(80, pl.amplitude ?? 0)),
+          speed: Math.max(0.005, Math.min(0.2, pl.speed ?? 0.04)),
+          phase: 0,
+          prevX: pl.x,
+          prevY: pl.y,
+          accentColor: typeof pl.color === 'string' ? pl.color : '#fb923c',
         });
       }
     }
@@ -393,6 +429,9 @@ export class SonicGameEngine {
 
   public update(controls: GamepadControls) {
     this.tick++;
+    if (this.updateNoticeFrames > 0) {
+      this.updateNoticeFrames--;
+    }
 
     // Handle Pause Toggle Edge
     if (controls.pause && !this.prevPausePressed) {
@@ -553,13 +592,24 @@ export class SonicGameEngine {
     const acc = baseAcc * mult * (this.isUnderwater ? 0.65 : 1.0);
     const grav = this.isUnderwater ? baseGravity * 0.35 : baseGravity;
 
+    const visPatch = this.activeUpdateManifest?.patchData?.visuals;
+    const dustColor = visPatch?.particleColor ?? '#e8ecf8';
+    const particleScale = visPatch?.particleScale ?? 1;
+
     // Check Spin Dash Charging
     if (this.grounded && this.isSpinDashing) {
       this.spinDashRev = Math.max(0, this.spinDashRev - 0.04);
       if (jumpJustPressed) {
         this.spinDashRev = Math.min(8, this.spinDashRev + 2);
         this.sound.playSpinDashCharge(this.spinDashRev);
-        this.particles.emitSpinDashDust(this.px, this.py + 12, this.facing, 3);
+        this.particles.emitSpinDashDust(
+          this.px,
+          this.py + 12,
+          this.facing,
+          3,
+          dustColor,
+          particleScale
+        );
       }
       if (!controls.down) {
         // Release Spin Dash!
@@ -582,7 +632,14 @@ export class SonicGameEngine {
       this.spinDashRev = 2;
       this.actionState = 'spindash';
       this.sound.playSpinDashCharge(2);
-      this.particles.emitSpinDashDust(this.px, this.py + 12, this.facing, 3);
+      this.particles.emitSpinDashDust(
+        this.px,
+        this.py + 12,
+        this.facing,
+        3,
+        dustColor,
+        particleScale
+      );
       return;
     }
 
@@ -665,6 +722,7 @@ export class SonicGameEngine {
         this.dropDashCharged = false;
         this.actionState = 'jump';
         this.sound.playJump();
+        this.particles.emitJumpDust(this.px, this.py, dustColor, particleScale);
       }
     } else {
       // Airborne movement
@@ -1035,7 +1093,13 @@ export class SonicGameEngine {
       if (distSq < 20 * 20) {
         r.collected = true;
         this.collectRing();
-        this.particles.emitRingSparkle(r.x, r.y);
+        const vis = this.activeUpdateManifest?.patchData?.visuals;
+        this.particles.emitRingSparkle(
+          r.x,
+          r.y,
+          vis?.ringParticleColor || '#fff468',
+          vis?.particleScale ?? 1
+        );
       }
     }
 
@@ -1288,7 +1352,13 @@ export class SonicGameEngine {
 
       if (sr.pickupDelay === 0 && Math.hypot(this.px - sr.x, this.py - sr.y) < 18) {
         this.collectRing();
-        this.particles.emitRingSparkle(sr.x, sr.y);
+        const vis = this.activeUpdateManifest?.patchData?.visuals;
+        this.particles.emitRingSparkle(
+          sr.x,
+          sr.y,
+          vis?.ringParticleColor || '#fff468',
+          vis?.particleScale ?? 1
+        );
         this.scatteredRings.splice(i, 1);
         continue;
       }
@@ -1612,6 +1682,9 @@ export class SonicGameEngine {
       difficulty: this.difficulty,
       speedPx: Math.round(Math.hypot(this.vx, this.vy) * 10) / 10,
       activePatchVersion: this.activeUpdateManifest?.version ?? null,
+      activePatchTitle: this.activeUpdateManifest?.patchData?.visuals?.updateTitle ?? null,
+      activePatchNotes: this.activeUpdateManifest?.notes ?? null,
+      hudAccent: this.activeUpdateManifest?.patchData?.visuals?.hudAccent ?? null,
       motd: this.activeUpdateManifest?.patchData?.gameplay?.motd ?? null,
     };
   }
@@ -1623,6 +1696,7 @@ export class SonicGameEngine {
   public render(ctx: CanvasRenderingContext2D) {
     const camX = this.camera.renderX;
     const camY = this.camera.renderY;
+    const visuals = this.activeUpdateManifest?.patchData?.visuals;
 
     this.renderer.drawStage(
       ctx,
@@ -1636,7 +1710,7 @@ export class SonicGameEngine {
       this.projectiles,
       this.rescuedAnimals,
       this.character,
-      this.activeUpdateManifest?.patchData?.visuals
+      visuals
     );
 
     if (this.screenState !== 'TITLE_MENU') {
@@ -1657,5 +1731,39 @@ export class SonicGameEngine {
     }
 
     this.particles.render(ctx, camX, camY, this.viewWidth, this.viewHeight);
+
+    // Canvas-level Patch Version & Temporary "UPDATE APLICADO" Badge
+    if (this.activeUpdateManifest && this.screenState === 'PLAYING') {
+      const verText = `v${this.activeUpdateManifest.version}`;
+      const titleText = visuals?.updateTitle ? `${verText} · ${visuals.updateTitle}` : verText;
+      const accent = visuals?.hudAccent || '#34d399';
+
+      ctx.save();
+      ctx.font = 'bold 9px monospace';
+      const badgeW = Math.min(this.viewWidth - 16, ctx.measureText(titleText).width + 14);
+      ctx.fillStyle = 'rgba(9, 13, 22, 0.82)';
+      ctx.fillRect(8, this.viewHeight - 20, badgeW, 14);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(8.5, this.viewHeight - 19.5, badgeW - 1, 13);
+      ctx.fillStyle = accent;
+      ctx.fillText(titleText, 14, this.viewHeight - 10);
+
+      if (this.updateNoticeFrames > 0) {
+        const bannerText = visuals?.updateTitle
+          ? `UPDATE APLICADO · ${verText} — ${visuals.updateTitle}`
+          : `UPDATE APLICADO · ${verText}`;
+        ctx.font = 'bold 10px monospace';
+        const tw = Math.min(this.viewWidth - 24, ctx.measureText(bannerText).width + 20);
+        const bx = Math.round((this.viewWidth - tw) / 2);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.fillRect(bx, 10, tw, 18);
+        ctx.strokeStyle = accent;
+        ctx.strokeRect(bx + 0.5, 10.5, tw - 1, 17);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(bannerText, bx + 10, 22);
+      }
+      ctx.restore();
+    }
   }
 }

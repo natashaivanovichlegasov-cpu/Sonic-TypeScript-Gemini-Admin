@@ -270,6 +270,9 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
   }
   if (raw.visuals && typeof raw.visuals === 'object') {
     out.visuals = {};
+    if (typeof raw.visuals.updateTitle === 'string') {
+      out.visuals.updateTitle = raw.visuals.updateTitle.trim().slice(0, 80);
+    }
     if (typeof raw.visuals.skyTop === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.skyTop)) {
       out.visuals.skyTop = raw.visuals.skyTop;
     }
@@ -278,6 +281,15 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
     }
     if (typeof raw.visuals.hudAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.hudAccent)) {
       out.visuals.hudAccent = raw.visuals.hudAccent;
+    }
+    if (typeof raw.visuals.particleScale === 'number' && Number.isFinite(raw.visuals.particleScale)) {
+      out.visuals.particleScale = Math.max(0.5, Math.min(4, raw.visuals.particleScale));
+    }
+    if (typeof raw.visuals.particleColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.particleColor)) {
+      out.visuals.particleColor = raw.visuals.particleColor;
+    }
+    if (typeof raw.visuals.ringParticleColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.ringParticleColor)) {
+      out.visuals.ringParticleColor = raw.visuals.ringParticleColor;
     }
     if (typeof raw.visuals.bannerSvgPath === 'string') {
       out.visuals.bannerSvgPath = raw.visuals.bannerSvgPath.trim().slice(0, 120);

@@ -121,6 +121,24 @@ export class SonicRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, viewW, viewH);
 
+    // Draw retro sunset sun disc when custom sky colors are patched in
+    if (visualOverride?.skyTop || visualOverride?.skyBottom) {
+      const sunX = Math.round(viewW * 0.72 - (camX * 0.04) % 40);
+      const sunY = 64;
+      ctx.save();
+      ctx.fillStyle = visualOverride?.skyBottom || '#fb923c';
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     if (this.liveAssets?.backgroundImage?.image) {
       const bgImg = this.liveAssets.backgroundImage.image;
       if (bgImg.complete && bgImg.naturalWidth > 0) {
@@ -134,7 +152,7 @@ export class SonicRenderer {
     if (theme === 'green_hill') {
       // Drifting clouds
       const cloudOffset = Math.floor(camX * 0.12 + tick * 0.2);
-      ctx.fillStyle = '#fcfcfc';
+      ctx.fillStyle = visualOverride?.skyBottom ? '#fed7aa' : '#fcfcfc';
       for (let i = -1; i < 6; i++) {
         const cx = ((i * 115 - cloudOffset) % (viewW + 140)) + (i * 115 - cloudOffset < -120 ? viewW + 140 : 0);
         const cy = 22 + (i % 2) * 18;
@@ -1078,9 +1096,9 @@ export class SonicRenderer {
       const px = Math.round(plat.x - camX);
       const py = Math.round(plat.y - camY);
       if (px + plat.width < -10 || px > viewW + 10) continue;
-      ctx.fillStyle = plat.crusher ? '#485068' : '#283858';
+      ctx.fillStyle = plat.crusher ? '#485068' : plat.accentColor ? '#3b0764' : '#283858';
       ctx.fillRect(px, py, plat.width, plat.height);
-      ctx.fillStyle = plat.crusher ? '#d83838' : '#58c040';
+      ctx.fillStyle = plat.crusher ? '#d83838' : plat.accentColor || '#58c040';
       ctx.fillRect(px, py, plat.width, 4);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(px + 2, py + 1, plat.width - 4, 1);

@@ -180,6 +180,7 @@ export interface MovingPlatformEntity {
   prevX: number;
   prevY: number;
   crusher?: boolean;
+  accentColor?: string;
 }
 
 export interface CheckpointEntity {
@@ -304,6 +305,9 @@ export interface GameStats {
   difficulty: GameDifficulty;
   speedPx: number;
   activePatchVersion?: string | null;
+  activePatchTitle?: string | null;
+  activePatchNotes?: string | null;
+  hudAccent?: string | null;
   motd?: string | null;
 }
 
@@ -324,9 +328,13 @@ export interface LiveGameplayPatch {
 }
 
 export interface LiveVisualPatch {
+  updateTitle?: string;
   skyTop?: string;
   skyBottom?: string;
   hudAccent?: string;
+  particleScale?: number;
+  particleColor?: string;
+  ringParticleColor?: string;
   bannerSvgPath?: string;
   backgroundImagePath?: string;
   playerSpritePath?: string;
@@ -340,6 +348,16 @@ export interface LiveStageOverride {
   extraMonitors?: Array<{ x: number; y: number; content: MonitorContent }>;
   extraSprings?: Array<{ x: number; y: number; color: 'red' | 'yellow'; dir: SpringDirection }>;
   extraBadniks?: Array<{ kind: BadnikKind; x: number; y: number; patrolRange: number }>;
+  extraPlatforms?: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    axis?: 'x' | 'y';
+    amplitude?: number;
+    speed?: number;
+    color?: string;
+  }>;
 }
 
 export interface LivePatchData {

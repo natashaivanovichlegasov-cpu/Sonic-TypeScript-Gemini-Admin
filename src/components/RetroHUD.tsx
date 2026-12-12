@@ -80,7 +80,16 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-4 text-xs text-slate-300">
+      <div className="flex items-center gap-3 text-xs text-slate-300">
+        {stats.activePatchVersion && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/50 text-amber-200 font-tabular text-[11px] font-semibold">
+            <span>v{stats.activePatchVersion}</span>
+            {stats.activePatchTitle && (
+              <span className="hidden sm:inline text-amber-100">· {stats.activePatchTitle}</span>
+            )}
+          </div>
+        )}
+
         <div className="hidden md:flex items-center gap-2 font-tabular text-xs text-slate-400">
           <span className="text-slate-200 font-semibold">
             {stats.zoneName} · ACT {stats.actNumber}
@@ -106,14 +115,6 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
               <span aria-hidden="true">/</span>
               <span className={stats.airSec <= 5 ? 'text-red-400 font-bold' : 'text-cyan-300'}>
                 AR {stats.airSec}s
-              </span>
-            </>
-          )}
-          {stats.activePatchVersion && (
-            <>
-              <span aria-hidden="true">/</span>
-              <span className="text-emerald-300 font-semibold">
-                v{stats.activePatchVersion}
               </span>
             </>
           )}

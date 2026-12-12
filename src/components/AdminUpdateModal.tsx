@@ -62,6 +62,7 @@ interface ChatEntry {
   text: string;
   timestamp: string;
   stage?: PipelineStage;
+  stageLabel?: string;
   publishedVersion?: string;
   historyDocId?: string;
   notes?: string;
@@ -72,11 +73,93 @@ interface ChatEntry {
   errorDetail?: string;
 }
 
+const PRIMARY_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+const RETRY_DELAYS_MS = [1500, 3000, 4500] as const;
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+function isRetryableStatusOrMessage(status: number, message: string): boolean {
+  if (status === 503 || status === 429) return true;
+  return /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|overloaded|high demand/i.test(message);
+}
+
+function isUnavailable503(status: number, message: string): boolean {
+  if (status === 503) return true;
+  return /503|UNAVAILABLE/i.test(message);
+}
+
 const QUICK_PROMPTS = [
   'Aumente topSpeed para 8.4, reduza gravidade para 0.17 e defina motd "TURBO LIVE ATIVO", gerando também assets/turbo-badge.svg',
   'Adicione 8 anéis extras e um monitor de invencibilidade perto do início de green_hill_1 (x: 340, y: 270)',
   'Deixe o céu de entardecer (#1e1b4b para #f97316), mude startingLives para 5 e gere config/sunset-preset.json',
 ];
+
+function buildSunsetVisualPresetPayload(currentVersion: string | undefined): GeneratedUpdatePayload {
+  const version =
+    !currentVersion || currentVersion === '1.0.4'
+      ? '1.0.5'
+      : nextPatchVersion(currentVersion);
+
+  return {
+    version,
+    notes: `v${version} (evolução da ${currentVersion || '1.0.4'}): céu alterado para pôr do sol roxo/laranja (#2e1065 -> #fb923c) com disco solar; partículas de pulo e coleta de anéis ampliadas (2.2x) em magenta e dourado; mola vermelha, plataforma móvel dourada e arco de anéis extras adicionados no início da Green Hill Act 1; indicador "UPDATE APLICADO" com versão e título exibido no HUD e canvas.`,
+    patchData: {
+      physics: {
+        topSpeed: 7.6,
+        gravity: 0.2,
+        jumpForce: -6.9,
+        spinDashBoost: 8.6,
+      },
+      gameplay: {
+        startingLives: 5,
+        enemyScore: 150,
+        ringValue: 1,
+        motd: `PATCH v${version} ATIVO · PÔR DO SOL TURBO EM GREEN HILL`,
+      },
+      visuals: {
+        updateTitle: 'Pôr do Sol Turbo',
+        skyTop: '#2e1065',
+        skyBottom: '#fb923c',
+        hudAccent: '#fb923c',
+        particleScale: 2.2,
+        particleColor: '#f472b6',
+        ringParticleColor: '#fde047',
+      },
+      stageOverrides: [
+        {
+          stageId: 'green_hill_1',
+          extraSprings: [{ x: 112, y: 288, color: 'red', dir: 'up' }],
+          extraPlatforms: [
+            {
+              x: 142,
+              y: 236,
+              width: 76,
+              height: 12,
+              axis: 'y',
+              amplitude: 14,
+              speed: 0.045,
+              color: '#fb923c',
+            },
+          ],
+          extraMonitors: [{ x: 148, y: 280, content: 'speed_shoes' }],
+          extraRings: [
+            { x: 118, y: 222 },
+            { x: 138, y: 204 },
+            { x: 162, y: 196 },
+            { x: 186, y: 204 },
+            { x: 206, y: 222 },
+          ],
+        },
+      ],
+    },
+    files: [],
+  };
+}
 
 function nextPatchVersion(current: string | undefined): string {
   const base = (current || '1.0.0').trim();
@@ -332,22 +415,87 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
               .join(', ')}. Referencie-os em patchData.visuals quando aplicável.`
           : '';
 
-      const response = await fetch('/api/admin/generate-update', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          prompt: `${effectivePrompt}${attachmentHint}`,
-          currentGameState: liveContext,
-          currentVersion,
-        }),
-      });
+      const requestGeminiPatch = async (modelName: string) => {
+        const res = await fetch('/api/admin/generate-update', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            prompt: `${effectivePrompt}${attachmentHint}`,
+            currentGameState: liveContext,
+            currentVersion,
+            model: modelName,
+          }),
+        });
+        const json = (await res.json()) as GeneratedUpdatePayload & {
+          error?: string;
+          modelUsed?: string;
+        };
+        return { res, json };
+      };
 
-      const body = (await response.json()) as GeneratedUpdatePayload & { error?: string };
-      if (!response.ok) {
-        throw new Error(body.error || `Erro HTTP ${response.status} ao gerar patch com Gemini.`);
+      let body: (GeneratedUpdatePayload & { error?: string; modelUsed?: string }) | null = null;
+      let lastStatus = 0;
+      let lastErrorMessage = '';
+
+      // Initial attempt + up to 3 automatic retries (1.5s, 3s, 4.5s) on primary model
+      for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+        const { res, json } = await requestGeminiPatch(PRIMARY_GEMINI_MODEL);
+        if (res.ok) {
+          body = json;
+          break;
+        }
+
+        lastStatus = res.status;
+        lastErrorMessage =
+          json.error || `Erro HTTP ${res.status} ao gerar patch com Gemini.`;
+
+        const canRetry =
+          attempt < RETRY_DELAYS_MS.length &&
+          isRetryableStatusOrMessage(lastStatus, lastErrorMessage);
+
+        if (!canRetry) {
+          break;
+        }
+
+        const delayMs = RETRY_DELAYS_MS[attempt];
+        const delaySecLabel = (delayMs / 1000).toFixed(1).replace('.0', '');
+        const retryMsg = `Servidor ocupado, tentando novamente... (tentativa ${attempt + 1}/${RETRY_DELAYS_MS.length} em ${delaySecLabel}s)`;
+        setStatusLabel(retryMsg);
+        updateEntry(sysEntryId, {
+          text: 'O servidor do Gemini está temporariamente sobrecarregado.',
+          stage: 'gemini',
+          stageLabel: retryMsg,
+        });
+        await waitMs(delayMs);
+      }
+
+      // Automatic fallback to gemini-2.5-flash-lite if primary kept returning 503
+      if (!body && isUnavailable503(lastStatus, lastErrorMessage)) {
+        const fallbackMsg = `Servidor ocupado, tentando novamente com o modelo de contingência (${FALLBACK_GEMINI_MODEL})...`;
+        setStatusLabel(fallbackMsg);
+        updateEntry(sysEntryId, {
+          text: 'Modelo principal indisponível (503). Alternando automaticamente para fallback...',
+          stage: 'gemini',
+          stageLabel: fallbackMsg,
+        });
+
+        const { res: fbRes, json: fbJson } = await requestGeminiPatch(FALLBACK_GEMINI_MODEL);
+        if (fbRes.ok) {
+          body = fbJson;
+        } else {
+          lastStatus = fbRes.status;
+          lastErrorMessage =
+            fbJson.error || `Erro HTTP ${fbRes.status} no modelo de fallback.`;
+        }
+      }
+
+      if (!body) {
+        throw new Error(
+          lastErrorMessage || 'Não foi possível obter resposta da API Gemini após múltiplas tentativas.'
+        );
       }
 
       // Merge user-attached binary/media Base64 files into generated files
@@ -370,8 +518,9 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
 
       setStatusLabel('Convertendo arquivos para Base64 e salvando no Firestore...');
       updateEntry(sysEntryId, {
-        text: `Versão ${body.version} gerada. Gravando manifesto e arquivos Base64 no Firestore...`,
+        text: `Versão ${body.version} gerada${body.modelUsed === FALLBACK_GEMINI_MODEL ? ` (via fallback ${FALLBACK_GEMINI_MODEL})` : ''}. Gravando manifesto e arquivos Base64 no Firestore...`,
         stage: 'firestore',
+        stageLabel: undefined,
       });
 
       const published = await publishGameUpdateToFirebase(body, effectivePrompt);
@@ -397,6 +546,65 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
       setStatusLabel('Falha ao publicar atualização.');
       updateEntry(sysEntryId, {
         text: 'Não foi possível concluir a atualização.',
+        stage: 'error',
+        errorDetail: msg,
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handlePublishSunsetPreset = async () => {
+    if (isBusy || !authUser || !isAdmin) return;
+    setIsBusy(true);
+    const nowTime = new Date().toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const sysEntryId = `preset_${Date.now()}`;
+    const presetPayload = buildSunsetVisualPresetPayload(activeManifest?.version);
+
+    setEntries(prev => [
+      ...prev,
+      {
+        id: `usr_${Date.now()}`,
+        role: 'admin',
+        text: `Publicar atualização visual direta v${presetPayload.version} (Pôr do Sol + Partículas + Mola/Plataforma no início, sem upload de arquivos).`,
+        timestamp: nowTime,
+      },
+      {
+        id: sysEntryId,
+        role: 'system',
+        text: `Salvando v${presetPayload.version} diretamente em game_updates/latest no Firestore...`,
+        timestamp: nowTime,
+        stage: 'firestore',
+      },
+    ]);
+
+    try {
+      setStatusLabel(`Publicando v${presetPayload.version} no Firestore...`);
+      const published = await publishGameUpdateToFirebase(
+        presetPayload,
+        'Preset visual v1.0.5: Pôr do Sol Turbo + Partículas + Plataforma/Mola no início'
+      );
+
+      setStatusLabel(`Versão v${published.version} publicada no Firestore e aplicada ao vivo.`);
+      updateEntry(sysEntryId, {
+        text: `Versão v${published.version} publicada no Firestore (sem arquivos extras) e aplicada imediatamente no jogo.`,
+        stage: 'done',
+        publishedVersion: published.version,
+        historyDocId: published.historyDocId,
+        notes: presetPayload.notes,
+        files: published.files,
+        filesStorageMode: published.filesStorageMode,
+        estimatedBytes: published.estimatedBytes,
+        patchJson: JSON.stringify(presetPayload.patchData, null, 2),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao publicar atualização direta no Firestore.';
+      setStatusLabel('Falha ao publicar atualização no Firestore.');
+      updateEntry(sysEntryId, {
+        text: 'Não foi possível concluir a publicação no Firestore.',
         stage: 'error',
         errorDetail: msg,
       });
@@ -602,15 +810,32 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={handleRestoreDefaults}
-                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restaurar Padrão</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handlePublishSunsetPreset}
+                  className="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    Publicar v
+                    {!activeManifest?.version || activeManifest.version === '1.0.4'
+                      ? '1.0.5'
+                      : nextPatchVersion(activeManifest.version)}{' '}
+                    (Pôr do Sol + Mola)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleRestoreDefaults}
+                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restaurar Padrão</span>
+                </button>
+              </div>
             </div>
 
             {/* Chat History */}
@@ -644,9 +869,10 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                       <div className="flex items-center gap-2 text-xs text-sky-300 pt-1">
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                         <span>
-                          {entry.stage === 'gemini'
-                            ? 'Executando Gemini 3.5 Flash Lite...'
-                            : 'Gravando manifesto e Base64 no Firestore...'}
+                          {entry.stageLabel ||
+                            (entry.stage === 'gemini'
+                              ? 'Executando Gemini 3.5 Flash Lite...'
+                              : 'Gravando manifesto e Base64 no Firestore...')}
                         </span>
                       </div>
                     )}

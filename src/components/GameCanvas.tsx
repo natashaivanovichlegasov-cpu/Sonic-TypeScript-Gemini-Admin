@@ -86,7 +86,11 @@ export const GameCanvas: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [activeManifest, setActiveManifest] = useState<GameUpdateManifest | null>(null);
-  const [livePatchToast, setLivePatchToast] = useState<string | null>(null);
+  const [livePatchBanner, setLivePatchBanner] = useState<{
+    version: string;
+    title: string | null;
+    notes: string;
+  } | null>(null);
   const [devModeEnabled, setDevModeEnabled] = useState<boolean>(() => {
     try {
       if (import.meta.env.DEV) return true;
@@ -156,11 +160,15 @@ export const GameCanvas: React.FC = () => {
         engine.applyLiveUpdate(manifest);
         if (manifest && lastNotifiedVersionRef.current !== manifest.version) {
           lastNotifiedVersionRef.current = manifest.version;
-          const msg = `Live Update v${manifest.version} aplicado`;
-          setLivePatchToast(msg);
+          const banner = {
+            version: manifest.version,
+            title: manifest.patchData?.visuals?.updateTitle ?? null,
+            notes: manifest.notes || '',
+          };
+          setLivePatchBanner(banner);
           window.setTimeout(() => {
-            setLivePatchToast(prev => (prev === msg ? null : prev));
-          }, 4000);
+            setLivePatchBanner(prev => (prev?.version === banner.version ? null : prev));
+          }, 7000);
         }
       },
       err => {
@@ -461,10 +469,16 @@ export const GameCanvas: React.FC = () => {
             onTogglePause={() => engine.togglePause()}
           />
 
-          {/* Live Patch MOTD Banner */}
-          {stats.motd && (
-            <div className="px-4 py-1 bg-slate-900/95 border-b border-slate-800 text-[11px] font-medium text-amber-300 text-center truncate">
-              {stats.motd}
+          {/* Live Patch Info & MOTD Banner */}
+          {(stats.activePatchVersion || stats.motd) && (
+            <div className="px-4 py-1.5 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[11px] font-medium text-amber-300 text-center">
+              {stats.activePatchVersion && (
+                <span className="font-tabular font-bold text-amber-200">
+                  UPDATE v{stats.activePatchVersion}
+                  {stats.activePatchTitle ? ` · ${stats.activePatchTitle}` : ''}
+                </span>
+              )}
+              {stats.motd && <span className="text-slate-300 truncate max-w-xl">{stats.motd}</span>}
             </div>
           )}
 
@@ -516,11 +530,35 @@ export const GameCanvas: React.FC = () => {
               </div>
             )}
 
-            {/* Live Update Toast */}
-            {livePatchToast && (
-              <div className="absolute top-3 left-3 z-20 bg-slate-950/95 border border-emerald-500/60 px-3.5 py-2 rounded-lg shadow-lg flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="text-xs font-semibold text-emerald-200">{livePatchToast}</span>
+            {/* Prominent Live Update Applied Banner */}
+            {livePatchBanner && (
+              <div className="absolute top-3 left-3 right-3 sm:right-auto sm:max-w-md z-30 bg-slate-950/95 border border-amber-400/80 px-4 py-2.5 rounded-lg shadow-2xl flex items-start gap-3">
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-arcade text-[10px] text-amber-300">
+                      UPDATE APLICADO · v{livePatchBanner.version}
+                    </span>
+                    {livePatchBanner.title && (
+                      <span className="text-xs font-bold text-white truncate">
+                        {livePatchBanner.title}
+                      </span>
+                    )}
+                  </div>
+                  {livePatchBanner.notes && (
+                    <p className="text-[11px] text-slate-300 line-clamp-2 leading-snug">
+                      {livePatchBanner.notes}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLivePatchBanner(null)}
+                  aria-label="Fechar aviso de atualização"
+                  className="text-slate-400 hover:text-white text-xs px-1 cursor-pointer shrink-0"
+                >
+                  ×
+                </button>
               </div>
             )}
 

@@ -103,7 +103,18 @@ async function startServer() {
         prompt?: unknown;
         currentGameState?: unknown;
         currentVersion?: unknown;
+        model?: unknown;
       };
+
+      const ALLOWED_MODELS = new Set([
+        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+      ]);
+      const selectedModel =
+        typeof body.model === 'string' && ALLOWED_MODELS.has(body.model.trim())
+          ? body.model.trim()
+          : 'gemini-3.5-flash-lite';
 
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt || prompt.length > 2000) {
@@ -128,13 +139,13 @@ Regras:
 - Em "patchData", inclua somente os parâmetros que devem ser atualizados em tempo real no jogo em execução:
   - "physics": { "topSpeed" (padrão 6.2, intervalo 3..14), "gravity" (padrão 0.21875, intervalo 0.08..0.45), "jumpForce" (padrão -6.6, intervalo -11..-4), "spinDashBoost" (padrão 8.0, intervalo 5..14), "acceleration" (padrão 0.046875), "friction" (padrão 0.046875) }
   - "gameplay": { "startingLives" (1..99), "enemyScore" (50..1000), "ringValue" (1..10), "motd" (mensagem curta opcional no topo da fase) }
-  - "visuals": { "skyTop" (hex #RRGGBB), "skyBottom" (hex #RRGGBB), "hudAccent" (hex #RRGGBB), "bannerSvgPath" (caminho relativo em files se gerar um SVG), "backgroundImagePath" (caminho relativo em files para imagem de fundo), "playerSpritePath" (caminho relativo em files para sprite do personagem) }
-  - "stageOverrides": lista opcional de overrides por fase ("green_hill_1", "green_hill_2", "marble_1", "ice_cap_1", "star_light_1"), podendo adicionar "timeLimitSec", "waterLevelY", "extraRings" ([{x,y}]), "extraMonitors" ([{x,y,content}]) onde content é "rings_10" | "shield_classic" | "shield_flame" | "shield_bubble" | "shield_lightning" | "speed_shoes" | "invincibility" | "extra_life", "extraSprings" ([{x,y,color,dir}]), e "extraBadniks" ([{kind,x,y,patrolRange}]) onde kind é "motobug" | "buzzbomber" | "chopper" | "crabmeat" | "orbinaut" | "caterkiller".
-- Em "files", retorne uma lista de novos arquivos/assets (texto, JSON, SVG ou Base64) com "path", "content" e "contentType" (mimeType) quando a atualização exigir novos arquivos (ex.: "manifest.json", "assets/banner.svg", "config/balance.json"). Se não precisar de arquivos extras, inclua ao menos "manifest.json" com um resumo limpo em JSON para registro no Firestore.
+  - "visuals": { "updateTitle" (título curto do update para exibição no HUD), "skyTop" (hex #RRGGBB), "skyBottom" (hex #RRGGBB), "hudAccent" (hex #RRGGBB), "particleScale" (número 0.5..4.0), "particleColor" (hex #RRGGBB), "ringParticleColor" (hex #RRGGBB), "bannerSvgPath" (caminho relativo em files se gerar um SVG), "backgroundImagePath" (caminho relativo em files para imagem de fundo), "playerSpritePath" (caminho relativo em files para sprite do personagem) }
+  - "stageOverrides": lista opcional de overrides por fase ("green_hill_1", "green_hill_2", "marble_1", "ice_cap_1", "star_light_1"), podendo adicionar "timeLimitSec", "waterLevelY", "extraRings" ([{x,y}]), "extraMonitors" ([{x,y,content}]) onde content é "rings_10" | "shield_classic" | "shield_flame" | "shield_bubble" | "shield_lightning" | "speed_shoes" | "invincibility" | "extra_life", "extraSprings" ([{x,y,color,dir}]), "extraBadniks" ([{kind,x,y,patrolRange}]), e "extraPlatforms" ([{x,y,width,height,axis,amplitude,speed,color}]).
+- Em "files", retorne uma lista de novos arquivos/assets (texto, JSON, SVG ou Base64) com "path", "content" e "contentType" (mimeType) quando a atualização exigir novos arquivos (ex.: "manifest.json", "assets/banner.svg", "config/balance.json"). Se não precisar de arquivos extras, pode retornar "files": [] ou incluir "manifest.json".
 - Nunca inclua caminhos locais como "/" inicial ou "..". Use caminhos relativos limpos como "assets/emblem.svg" ou "config/patch.json".`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
+        model: selectedModel,
         contents: `Estado atual do jogo:\n${gameContextJson}\n\nPedido do administrador (${adminUser.email}):\n${prompt}`,
         config: {
           systemInstruction,
@@ -176,9 +187,13 @@ Regras:
                   visuals: {
                     type: Type.OBJECT,
                     properties: {
+                      updateTitle: { type: Type.STRING },
                       skyTop: { type: Type.STRING },
                       skyBottom: { type: Type.STRING },
                       hudAccent: { type: Type.STRING },
+                      particleScale: { type: Type.NUMBER },
+                      particleColor: { type: Type.STRING },
+                      ringParticleColor: { type: Type.STRING },
                       bannerSvgPath: { type: Type.STRING },
                       backgroundImagePath: { type: Type.STRING },
                       playerSpritePath: { type: Type.STRING },
@@ -241,6 +256,23 @@ Regras:
                             required: ['kind', 'x', 'y', 'patrolRange'],
                           },
                         },
+                        extraPlatforms: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              x: { type: Type.NUMBER },
+                              y: { type: Type.NUMBER },
+                              width: { type: Type.NUMBER },
+                              height: { type: Type.NUMBER },
+                              axis: { type: Type.STRING },
+                              amplitude: { type: Type.NUMBER },
+                              speed: { type: Type.NUMBER },
+                              color: { type: Type.STRING },
+                            },
+                            required: ['x', 'y', 'width', 'height'],
+                          },
+                        },
                       },
                       required: ['stageId'],
                     },
@@ -273,14 +305,45 @@ Regras:
       }
 
       const parsed = JSON.parse(rawText);
-      res.json(parsed);
+      res.json({ ...parsed, modelUsed: selectedModel });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Falha inesperada ao gerar update com Gemini.';
-      const status =
-        message.includes('Acesso negado') || message.includes('Autenticação') || message.includes('Sessão')
-          ? 403
-          : 500;
+      const errObj = error as { status?: unknown; code?: unknown } | null;
+      const numericCode =
+        typeof errObj?.status === 'number'
+          ? errObj.status
+          : typeof errObj?.code === 'number'
+          ? errObj.code
+          : 0;
+
+      let status = 500;
+      if (
+        message.includes('Acesso negado') ||
+        message.includes('Autenticação') ||
+        message.includes('Sessão')
+      ) {
+        status = 403;
+      } else if (
+        numericCode === 503 ||
+        /"code"\s*:\s*503/.test(message) ||
+        /\bUNAVAILABLE\b/i.test(message)
+      ) {
+        status = 503;
+      } else if (
+        numericCode === 429 ||
+        /"code"\s*:\s*429/.test(message) ||
+        /\bRESOURCE_EXHAUSTED\b/i.test(message)
+      ) {
+        status = 429;
+      } else if (
+        numericCode === 404 ||
+        /"code"\s*:\s*404/.test(message) ||
+        /\bNOT_FOUND\b/i.test(message)
+      ) {
+        status = 404;
+      }
+
       res.status(status).json({ error: message });
     }
   });
