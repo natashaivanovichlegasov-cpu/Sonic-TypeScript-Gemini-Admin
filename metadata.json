@@ -1,0 +1,6 @@
+{
+  "name": "Sonic TypeScript",
+  "description": "Jogo 2D do Sonic the Hedgehog em TypeScript com física 360 graus, loops, Spin Dash, Super Sonic e áudio FM/MIDI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

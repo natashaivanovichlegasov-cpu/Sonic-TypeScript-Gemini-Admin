@@ -1,0 +1,145 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React from 'react';
+import { Volume2, VolumeX, Pause, Play } from 'lucide-react';
+import { GameScreenState, GameStats } from '../game/types.ts';
+
+interface RetroHUDProps {
+  stats: GameStats;
+  screenState: GameScreenState;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onTogglePause: () => void;
+}
+
+export const RetroHUD: React.FC<RetroHUDProps> = ({
+  stats,
+  screenState,
+  isMuted,
+  onToggleMute,
+  onTogglePause,
+}) => {
+  const mins = Math.floor(stats.timeSec / 60);
+  const secs = String(stats.timeSec % 60).padStart(2, '0');
+  const formattedScore = String(stats.score).padStart(6, '0');
+  const formattedHigh = String(stats.highScore).padStart(6, '0');
+
+  const shieldLabel =
+    stats.shield === 'flame'
+      ? 'FOGO'
+      : stats.shield === 'bubble'
+      ? 'BOLHA'
+      : stats.shield === 'lightning'
+      ? 'RAIO'
+      : stats.shield === 'classic'
+      ? 'ESCUDO'
+      : null;
+
+  return (
+    <div className="w-full bg-[#0e1526] border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 select-none">
+      <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+        <div className="flex items-baseline gap-2">
+          <span className="font-arcade text-[10px] text-amber-400">SCORE</span>
+          <span className="font-tabular text-sm font-bold text-white tracking-wider">
+            {formattedScore}
+          </span>
+        </div>
+
+        <div className="flex items-baseline gap-2">
+          <span className="font-arcade text-[10px] text-amber-400">TIME</span>
+          <span className="font-tabular text-sm font-bold text-white">
+            {mins}:{secs}
+          </span>
+        </div>
+
+        <div className="flex items-baseline gap-2">
+          <span
+            className={`font-arcade text-[10px] ${
+              stats.rings === 0 ? 'text-red-400' : 'text-amber-400'
+            }`}
+          >
+            RINGS
+          </span>
+          <span
+            className={`font-tabular text-sm font-bold ${
+              stats.rings === 0 ? 'text-red-400' : 'text-amber-300'
+            }`}
+          >
+            {String(stats.rings).padStart(3, '0')}
+          </span>
+        </div>
+
+        <div className="flex items-baseline gap-2">
+          <span className="font-arcade text-[10px] text-sky-400">VIDAS</span>
+          <span className="font-tabular text-sm font-bold text-white">
+            x{stats.lives}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-4 text-xs text-slate-300">
+        <div className="hidden md:flex items-center gap-2 font-tabular text-xs text-slate-400">
+          <span className="text-slate-200 font-semibold">
+            {stats.zoneName} · ACT {stats.actNumber}
+          </span>
+          <span aria-hidden="true">/</span>
+          <span>TOP {formattedHigh}</span>
+          <span aria-hidden="true">/</span>
+          <span>ESMERALDAS {stats.emeralds}/7</span>
+          {stats.isSuper && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="text-amber-300 font-semibold">SUPER</span>
+            </>
+          )}
+          {shieldLabel && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="text-sky-300 font-semibold">{shieldLabel}</span>
+            </>
+          )}
+          {stats.airSec !== null && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className={stats.airSec <= 5 ? 'text-red-400 font-bold' : 'text-cyan-300'}>
+                AR {stats.airSec}s
+              </span>
+            </>
+          )}
+          {stats.activePatchVersion && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="text-emerald-300 font-semibold">
+                v{stats.activePatchVersion}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {(screenState === 'PLAYING' || screenState === 'PAUSED') && (
+            <button
+              type="button"
+              onClick={onTogglePause}
+              className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {screenState === 'PAUSED' ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              <span>{screenState === 'PAUSED' ? 'Continuar' : 'Pausar'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={isMuted ? 'Ativar som' : 'Silenciar som'}
+            className="p-2 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer shrink-0"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-sky-400" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

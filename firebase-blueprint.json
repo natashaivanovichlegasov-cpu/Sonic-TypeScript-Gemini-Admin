@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "GameUpdateManifest": {
+      "title": "GameUpdateManifest",
+      "description": "Structured live update manifest, patchData configuration, and Storage asset references for Sonic TypeScript.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9._\\-]+$",
+          "description": "Semantic or build version identifier (e.g., 1.0.1)."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Release notes summarizing changes applied by the update."
+        },
+        "promptSummary": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Short summary of the admin request that generated this update."
+        },
+        "patchData": {
+          "type": "object",
+          "description": "Live gameplay, physics, visual theme, and stage override patches applied at runtime."
+        },
+        "files": {
+          "type": "array",
+          "description": "Metadata references for files uploaded to Firebase Storage under updates/{version}/."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the admin who published the update."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the update document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the update document was last updated."
+        }
+      },
+      "required": [
+        "version",
+        "notes",
+        "patchData",
+        "files",
+        "authorUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/game_updates/{updateId}": {
+      "schema": {
+        "$ref": "#/entities/GameUpdateManifest"
+      },
+      "description": "Stores the active 'latest' game update manifest and versioned historical release documents."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Stores verified administrator UIDs permitted to publish game updates."
+    }
+  }
+}

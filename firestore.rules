@@ -1,0 +1,139 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'natashaivanovichlegasov@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerifiedEmail() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidGameUpdate(data) {
+      return data.keys().hasAll([
+          'version',
+          'notes',
+          'patchData',
+          'files',
+          'authorUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'version',
+          'notes',
+          'promptSummary',
+          'patchData',
+          'files',
+          'authorUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.version is string &&
+        data.version.size() >= 1 &&
+        data.version.size() <= 32 &&
+        data.version.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.notes is string &&
+        data.notes.size() >= 1 &&
+        data.notes.size() <= 2000 &&
+        (!('promptSummary' in data) || (data.promptSummary is string && data.promptSummary.size() <= 500)) &&
+        data.patchData is map &&
+        data.patchData.keys().size() <= 16 &&
+        data.files is list &&
+        data.files.size() <= 16 &&
+        (data.files.size() == 0 || data.files[0] is map) &&
+        data.authorUid is string &&
+        data.authorUid == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'role', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'grantedAt']) &&
+        data.uid is string &&
+        data.uid == adminUid &&
+        data.role == 'admin' &&
+        data.grantedAt is timestamp;
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Game updates: live 'latest' doc is readable by active game clients; writes strictly admin-only
+    match /game_updates/{updateId} {
+      allow get: if isValidId(updateId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(updateId) &&
+        isValidGameUpdate(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(updateId) &&
+        isValidGameUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'version',
+          'notes',
+          'promptSummary',
+          'patchData',
+          'files',
+          'authorUid',
+          'updatedAt'
+        ]) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(updateId);
+    }
+
+    // Admin registry
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminUser(incoming(), adminUid) &&
+        incoming().grantedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminUser(incoming(), adminUid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role']) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedAt == existing().grantedAt;
+
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+  }
+}
