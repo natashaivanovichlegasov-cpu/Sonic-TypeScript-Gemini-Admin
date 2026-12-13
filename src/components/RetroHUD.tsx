@@ -33,15 +33,27 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
   const formattedScore = String(stats.score).padStart(6, '0');
   const formattedHigh = String(stats.highScore).padStart(6, '0');
 
-  const shieldLabel =
+  const shieldInfo =
     stats.shield === 'flame'
-      ? 'FOGO'
+      ? {
+          label: 'FOGO · Dash',
+          classes: 'bg-orange-500/20 border-orange-400/60 text-orange-200',
+        }
       : stats.shield === 'bubble'
-      ? 'BOLHA'
+      ? {
+          label: 'BOLHA · Quique',
+          classes: 'bg-teal-500/20 border-teal-400/60 text-teal-200',
+        }
       : stats.shield === 'lightning'
-      ? 'RAIO'
+      ? {
+          label: 'RAIO · 2º Pulo',
+          classes: 'bg-yellow-500/20 border-yellow-400/60 text-yellow-200',
+        }
       : stats.shield === 'classic'
-      ? 'ESCUDO'
+      ? {
+          label: 'ESCUDO',
+          classes: 'bg-sky-500/20 border-sky-400/60 text-sky-200',
+        }
       : null;
 
   const scaleFormatted = Number.isInteger(effectiveRenderScale)
@@ -93,7 +105,15 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
       </div>
 
       <div className="flex items-center gap-3 text-xs text-slate-300">
-        {stats.activePatchVersion && (
+        {shieldInfo && (
+          <div
+            className={`px-2.5 py-1 rounded border font-tabular text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 ${shieldInfo.classes}`}
+          >
+            {shieldInfo.label}
+          </div>
+        )}
+
+        {stats.activePatchVersion ? (
           <div
             title={`Resolução interna do canvas: ${bufferWidth}×${bufferHeight}px`}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/50 text-amber-200 font-tabular text-[11px] font-semibold whitespace-nowrap shrink-0"
@@ -102,6 +122,16 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
             {stats.activePatchTitle && (
               <span className="hidden sm:inline text-amber-100">· {stats.activePatchTitle}</span>
             )}
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-200 font-bold">
+              {resolutionLabel}
+            </span>
+          </div>
+        ) : (
+          <div
+            title={`Update ${stats.appliedSystemUpdateId || 'STS.C.C.2143.7EA'} aplicado · Canvas ${bufferWidth}×${bufferHeight}px`}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 font-tabular text-[11px] font-semibold whitespace-nowrap shrink-0"
+          >
+            <span>{stats.appliedSystemUpdateId || 'STS.C.C.2143.7EA'}</span>
             <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-200 font-bold">
               {resolutionLabel}
             </span>
@@ -120,12 +150,6 @@ export const RetroHUD: React.FC<RetroHUDProps> = ({
             <>
               <span aria-hidden="true">/</span>
               <span className="text-amber-300 font-semibold">SUPER</span>
-            </>
-          )}
-          {shieldLabel && (
-            <>
-              <span aria-hidden="true">/</span>
-              <span className="text-sky-300 font-semibold">{shieldLabel}</span>
             </>
           )}
           {stats.airSec !== null && (

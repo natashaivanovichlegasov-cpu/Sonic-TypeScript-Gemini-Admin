@@ -185,7 +185,7 @@ export class SonicRenderer {
         ctx.fillStyle = '#2cd048';
         ctx.fillRect(hx + 12, 118, 72, 10);
 
-        // Animated waterfall strips
+        // Animated waterfall strips + shimmering splash foam
         if (i % 2 === 0) {
           ctx.fillStyle = '#78d8ff';
           ctx.fillRect(hx + 34, 126, 14, 34);
@@ -193,6 +193,9 @@ export class SonicRenderer {
           const dropY = 126 + ((tick * 2) % 30);
           ctx.fillRect(hx + 36, dropY, 4, 5);
           ctx.fillRect(hx + 42, 126 + ((tick * 2 + 15) % 30), 4, 5);
+          const foamW = 16 + ((tick >> 2) % 2) * 2;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+          ctx.fillRect(hx + 33 - Math.floor((foamW - 14) / 2), 156, foamW, 4);
         }
       }
 
@@ -306,6 +309,134 @@ export class SonicRenderer {
     ctx.fillRect(sx - 15, sy - 56, 30, 5);
     ctx.fillStyle = '#60f848';
     ctx.fillRect(sx - 14, sy - 54, 28, 3);
+  }
+
+  public drawGreenHillFlower(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number, seed: number) {
+    const sway = Math.round(Math.sin(tick * 0.08 + seed) * 1);
+    // Stem + leaves
+    ctx.fillStyle = '#189828';
+    ctx.fillRect(sx - 1, sy - 14, 2, 14);
+    ctx.fillStyle = '#48e838';
+    ctx.fillRect(sx - 5, sy - 7, 4, 2);
+    ctx.fillRect(sx + 1, sy - 9, 4, 2);
+    // Animated classic Green Hill sunflower head
+    const cx = sx + sway;
+    const cy = sy - 16;
+    const petalColor = ((tick >> 4) + seed) % 2 === 0 ? '#ffe838' : '#ffb820';
+    ctx.fillStyle = petalColor;
+    ctx.fillRect(cx - 5, cy - 3, 10, 6);
+    ctx.fillRect(cx - 3, cy - 5, 6, 10);
+    ctx.fillStyle = '#a84808';
+    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+  }
+
+  public drawGroundShadow(ctx: CanvasRenderingContext2D, sx: number, groundSy: number, heightDist: number) {
+    if (heightDist < 2 || heightDist > 88) return;
+    const ratio = 1 - heightDist / 88;
+    const rx = Math.max(4, Math.round(10 * ratio));
+    const ry = Math.max(1.5, 2.8 * ratio);
+    ctx.save();
+    ctx.fillStyle = `rgba(6, 10, 22, ${(0.42 * ratio).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(Math.round(sx), Math.round(groundSy), rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  public drawAfterimages(
+    ctx: CanvasRenderingContext2D,
+    ghosts: Array<{
+      x: number;
+      y: number;
+      facing: 'left' | 'right';
+      state: PlayerActionState;
+      angle: number;
+      alpha: number;
+      tint: string;
+    }>,
+    camX: number,
+    camY: number
+  ) {
+    for (let i = 0; i < ghosts.length; i++) {
+      const g = ghosts[i];
+      if (g.alpha <= 0.02) continue;
+      const sx = Math.round(g.x - camX);
+      const sy = Math.round(g.y - camY);
+      ctx.save();
+      ctx.globalAlpha = g.alpha;
+      ctx.translate(sx, sy);
+      if (g.state !== 'jump' && g.state !== 'roll' && g.state !== 'spindash' && Math.abs(g.angle) > 0.04) {
+        ctx.rotate(g.angle);
+      }
+      if (g.facing === 'left') {
+        ctx.scale(-1, 1);
+      }
+      ctx.fillStyle = g.tint;
+      if (g.state === 'jump' || g.state === 'roll' || g.state === 'spindash') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(-7, -15, 14, 13);
+        ctx.fillRect(-13, -11, 7, 4);
+        ctx.fillRect(-6, -2, 12, 11);
+        ctx.fillRect(-4, 9, 9, 6);
+      }
+      ctx.restore();
+    }
+  }
+
+  public drawZoneTitleCard(
+    ctx: CanvasRenderingContext2D,
+    zoneName: string,
+    actNumber: number,
+    framesLeft: number,
+    totalFrames: number,
+    viewW: number,
+    viewH: number
+  ) {
+    if (framesLeft <= 0) return;
+    const elapsed = totalFrames - framesLeft;
+    const enterT = Math.min(1, elapsed / 18);
+    const exitT = framesLeft < 20 ? framesLeft / 20 : 1;
+    const slide = Math.min(enterT, exitT);
+    const ease = 1 - Math.pow(1 - slide, 3);
+
+    const ribbonX = Math.round(-160 + ease * (viewW * 0.16 + 160));
+    const bannerW = Math.min(viewW - 40, 228);
+    const topY = Math.round(viewH * 0.24);
+
+    ctx.save();
+    // Vertical crimson Mega Drive ribbon
+    const stripeX = Math.round(viewW * 0.14);
+    const stripeY = Math.round(-120 + ease * 120);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(stripeX, stripeY, 34, 118);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(stripeX + 34, stripeY, 4, 118);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText('STS', stripeX + 8, stripeY + 26);
+
+    // Dark translucent title plate
+    ctx.fillStyle = 'rgba(10, 16, 32, 0.92)';
+    ctx.fillRect(ribbonX, topY, bannerW, 56);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ribbonX, topY, bannerW, 3);
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(ribbonX, topY + 53, bannerW, 3);
+
+    // Zone Name + ACT
+    ctx.font = 'bold 14px "Press Start 2P", monospace';
+    ctx.fillStyle = '#090d16';
+    ctx.fillText(zoneName, ribbonX + 16, topY + 26);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(zoneName, ribbonX + 14, topY + 24);
+
+    ctx.font = 'bold 9px "Press Start 2P", monospace';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(`ZONE  ·  ACT ${actNumber}`, ribbonX + 16, topY + 44);
+    ctx.restore();
   }
 
   public drawLoopStructure(
@@ -847,7 +978,12 @@ export class SonicRenderer {
     shield: ShieldType,
     isSuper: boolean,
     invulnFrames: number,
-    speedShoes: boolean
+    speedShoes: boolean,
+    shieldVisual?: {
+      fireDash?: boolean;
+      bubbleDrop?: boolean;
+      lightningFlash?: boolean;
+    }
   ) {
     if (invulnFrames > 0 && Math.floor(invulnFrames / 3) % 2 === 1 && state !== 'hurt') {
       return;
@@ -1014,25 +1150,102 @@ export class SonicRenderer {
 
     ctx.restore();
 
-    // Shield Aura Overlay
+    // Classic & Elemental Shield Aura Overlay
     if (shield !== 'none' || isSuper) {
       ctx.save();
-      const pulse = 16 + Math.sin(animTick * 0.25) * 2;
-      ctx.lineWidth = 1.5;
+      const cx = Math.round(sx);
+      const cy = Math.round(sy);
+      const pulse = 16 + Math.sin(animTick * 0.25) * 1.5;
+
       if (isSuper) {
-        ctx.strokeStyle = animTick % 6 < 3 ? 'rgba(255, 232, 64, 0.85)' : 'rgba(255, 255, 200, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle =
+          animTick % 6 < 3 ? 'rgba(255, 232, 64, 0.85)' : 'rgba(255, 255, 200, 0.9)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse + 1, 0, Math.PI * 2);
+        ctx.stroke();
       } else if (shield === 'flame') {
-        ctx.strokeStyle = 'rgba(255, 110, 30, 0.85)';
+        if (shieldVisual?.fireDash) {
+          // Blazing comet envelope during Fireball Dash
+          const dir = facing === 'right' ? 1 : -1;
+          ctx.fillStyle = 'rgba(255, 110, 20, 0.45)';
+          ctx.beginPath();
+          ctx.ellipse(cx - dir * 5, cy, 24, 15, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 232, 64, 0.55)';
+          ctx.beginPath();
+          ctx.ellipse(cx + dir * 2, cy, 15, 11, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255, 96, 24, 0.16)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = animTick % 4 < 2 ? 'rgba(255, 120, 30, 0.92)' : 'rgba(255, 224, 72, 0.92)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        // Orbiting flame tongues
+        for (let i = 0; i < 4; i++) {
+          const a = animTick * 0.22 + (i * Math.PI) / 2;
+          const fx = cx + Math.round(Math.cos(a) * (pulse - 1));
+          const fy = cy + Math.round(Math.sin(a) * (pulse - 1));
+          ctx.fillStyle = i % 2 === 0 ? '#ffe840' : '#ff6818';
+          ctx.fillRect(fx - 2, fy - 2, 4, 4);
+        }
       } else if (shield === 'bubble') {
-        ctx.strokeStyle = 'rgba(64, 232, 210, 0.85)';
+        const rx = shieldVisual?.bubbleDrop ? 13 : pulse;
+        const ry = shieldVisual?.bubbleDrop ? 19 : pulse;
+        ctx.fillStyle = 'rgba(56, 232, 212, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(96, 248, 232, 0.92)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Glossy specular bubble highlight
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillRect(cx - Math.round(rx * 0.45), cy - Math.round(ry * 0.52), 4, 3);
+        ctx.fillRect(cx - Math.round(rx * 0.25), cy - Math.round(ry * 0.65), 2, 2);
       } else if (shield === 'lightning') {
-        ctx.strokeStyle = 'rgba(255, 240, 64, 0.85)';
+        if (shieldVisual?.lightningFlash) {
+          ctx.fillStyle = 'rgba(255, 245, 96, 0.35)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, pulse + 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255, 224, 48, 0.12)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = animTick % 4 < 2 ? 'rgba(255, 240, 64, 0.92)' : 'rgba(112, 248, 255, 0.9)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        // Crackling electric nodes
+        for (let i = 0; i < 3; i++) {
+          const a = -animTick * 0.28 + (i * Math.PI * 2) / 3;
+          const ex = cx + Math.round(Math.cos(a) * pulse);
+          const ey = cy + Math.round(Math.sin(a) * pulse);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(ex - 2, ey - 1, 4, 2);
+          ctx.fillRect(ex - 1, ey - 2, 2, 4);
+        }
       } else {
-        ctx.strokeStyle = 'rgba(72, 180, 255, 0.8)';
+        ctx.fillStyle = 'rgba(72, 180, 255, 0.14)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(96, 196, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      ctx.beginPath();
-      ctx.arc(Math.round(sx), Math.round(sy), pulse, 0, Math.PI * 2);
-      ctx.stroke();
       ctx.restore();
     }
   }
@@ -1087,7 +1300,18 @@ export class SonicRenderer {
       const row = stage.tiles[ty];
       if (!row) continue;
       for (let tx = startTx; tx <= endTx; tx++) {
-        this.drawTile(ctx, row[tx], tx, ty, stage.theme, camX, camY, tick);
+        const tile = row[tx];
+        this.drawTile(ctx, tile, tx, ty, stage.theme, camX, camY, tick);
+        if (
+          stage.theme === 'green_hill' &&
+          visualOverride?.enhancedGraphics !== false &&
+          tile.kind === 'solid' &&
+          tile.topDecor &&
+          !tile.collapsed &&
+          tx % 11 === 4
+        ) {
+          this.drawGreenHillFlower(ctx, Math.round(tx * 16 + 8 - camX), Math.round(ty * 16 - camY), tick, tx);
+        }
       }
     }
 
@@ -1174,13 +1398,21 @@ export class SonicRenderer {
       this.drawBoss(ctx, stage.boss, camX, camY, tick);
     }
 
-    // Water Level Overlay
+    // Water Level Overlay + Caustic Light Rays
     if (stage.waterLevelY !== null) {
       const wy = Math.round(stage.waterLevelY - camY);
       if (wy < viewH) {
+        const topY = Math.max(0, wy);
         ctx.fillStyle = 'rgba(28, 130, 240, 0.35)';
-        ctx.fillRect(0, Math.max(0, wy), viewW, viewH - Math.max(0, wy));
-        ctx.fillStyle = 'rgba(150, 235, 255, 0.7)';
+        ctx.fillRect(0, topY, viewW, viewH - topY);
+        if (visualOverride?.enhancedGraphics !== false) {
+          ctx.fillStyle = 'rgba(130, 230, 255, 0.14)';
+          for (let rx = -24; rx < viewW + 24; rx += 56) {
+            const beamX = rx - ((Math.floor(camX * 0.45) + Math.floor(tick * 0.4)) % 56);
+            ctx.fillRect(beamX, topY, 14, viewH - topY);
+          }
+        }
+        ctx.fillStyle = 'rgba(150, 235, 255, 0.78)';
         ctx.fillRect(0, wy, viewW, 2);
       }
     }

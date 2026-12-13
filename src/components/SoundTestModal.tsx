@@ -122,6 +122,27 @@ export const SoundTestModal: React.FC<SoundTestModalProps> = ({ isOpen, onClose,
             >
               SFX Super
             </button>
+            <button
+              type="button"
+              onClick={() => sound.playFireDash()}
+              className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-orange-300 cursor-pointer"
+            >
+              SFX Fogo
+            </button>
+            <button
+              type="button"
+              onClick={() => sound.playBubbleBounce(true)}
+              className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-teal-300 cursor-pointer"
+            >
+              SFX Bolha
+            </button>
+            <button
+              type="button"
+              onClick={() => sound.playLightningJump()}
+              className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-yellow-300 cursor-pointer"
+            >
+              SFX Raio
+            </button>
           </div>
           <button
             type="button"

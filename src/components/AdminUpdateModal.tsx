@@ -163,6 +163,50 @@ function buildSunsetVisualPresetPayload(currentVersion: string | undefined): Gen
   };
 }
 
+function buildSystemReportUpdatePayload(currentVersion: string | undefined): GeneratedUpdatePayload {
+  const version = nextPatchVersion(currentVersion);
+  return {
+    version,
+    notes:
+      'Update STS.C.C.2143.7EA (Sistema · 12/12/2026, 21:49): Implementação de melhorias gráficas e outros recursos — resolução HiDPI HD 2x, rastro de velocidade (afterimages), cartão de título clássico da fase, girassóis animados e espuma de cachoeira em Green Hill, raios cáusticos subaquáticos, corrida sobre a água (water skimming), combo aéreo de badniks e escudos elementais (Fogo, Bolha e Raio).',
+    patchData: {
+      renderScale: 2,
+      gameplay: {
+        enemyScore: 100,
+        ringValue: 1,
+        motd: 'UPDATE STS.C.C.2143.7EA APLICADO · MELHORIAS GRÁFICAS & RECURSOS',
+      },
+      visuals: {
+        updateTitle: 'STS.C.C.2143.7EA',
+        updateCode: 'STS.C.C.2143.7EA',
+        renderScale: 2,
+        hudAccent: '#34d399',
+        afterimages: true,
+        enhancedGraphics: true,
+      },
+    },
+    files: [
+      {
+        path: 'updates/STS.C.C.2143.7EA.json',
+        contentType: 'application/json',
+        content: JSON.stringify(
+          {
+            idUpdate: 'STS.C.C.2143.7EA',
+            projeto: 'Sonic TypeScript (STS)',
+            descricao: 'Implementação de melhorias gráficas e outros recursos',
+            categoria: 'Sistema',
+            status: 'Publicado',
+            registradoEm: '2026-12-12T21:49:00',
+            version,
+          },
+          null,
+          2
+        ),
+      },
+    ],
+  };
+}
+
 function nextPatchVersion(current: string | undefined): string {
   const base = (current || '1.0.0').trim();
   const parts = base.split('.');
@@ -615,6 +659,65 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
     }
   };
 
+  const handlePublishSystemReportUpdate = async () => {
+    if (isBusy || !authUser || !isAdmin) return;
+    setIsBusy(true);
+    const nowTime = new Date().toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const sysEntryId = `sts_${Date.now()}`;
+    const payload = buildSystemReportUpdatePayload(activeManifest?.version);
+
+    setEntries(prev => [
+      ...prev,
+      {
+        id: `usr_${Date.now()}`,
+        role: 'admin',
+        text: `Publicar update do relatório STS.C.C.2143.7EA (v${payload.version} · Implementação de melhorias gráficas e outros recursos).`,
+        timestamp: nowTime,
+      },
+      {
+        id: sysEntryId,
+        role: 'system',
+        text: `Sincronizando STS.C.C.2143.7EA (v${payload.version}) em game_updates/latest no Firestore...`,
+        timestamp: nowTime,
+        stage: 'firestore',
+      },
+    ]);
+
+    try {
+      setStatusLabel(`Publicando STS.C.C.2143.7EA (v${payload.version}) no Firestore...`);
+      const published = await publishGameUpdateToFirebase(
+        payload,
+        'STS.C.C.2143.7EA: Implementação de melhorias gráficas e outros recursos'
+      );
+
+      setStatusLabel(`STS.C.C.2143.7EA (v${published.version}) publicado no Firestore.`);
+      updateEntry(sysEntryId, {
+        text: `Update STS.C.C.2143.7EA (v${published.version}) salvo no Firestore e sincronizado em tempo real.`,
+        stage: 'done',
+        publishedVersion: published.version,
+        historyDocId: published.historyDocId,
+        notes: payload.notes,
+        files: published.files,
+        filesStorageMode: published.filesStorageMode,
+        estimatedBytes: published.estimatedBytes,
+        patchJson: JSON.stringify(payload.patchData, null, 2),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao publicar STS.C.C.2143.7EA no Firestore.';
+      setStatusLabel('Falha ao publicar STS.C.C.2143.7EA no Firestore.');
+      updateEntry(sysEntryId, {
+        text: 'Não foi possível concluir a publicação do update STS.C.C.2143.7EA.',
+        stage: 'error',
+        errorDetail: msg,
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleRestoreDefaults = async () => {
     if (isBusy || !authUser || !isAdmin) return;
     setIsBusy(true);
@@ -812,7 +915,16 @@ export const AdminUpdateModal: React.FC<AdminUpdateModalProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handlePublishSystemReportUpdate}
+                  className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Sincronizar STS.C.C.2143.7EA</span>
+                </button>
                 <button
                   type="button"
                   disabled={isBusy}

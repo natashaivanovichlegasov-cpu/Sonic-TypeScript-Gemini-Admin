@@ -91,6 +91,12 @@ export class SonicGameEngine {
   public isGliding: boolean = false;
   public dropDashCharged: boolean = false;
 
+  // Elemental shield mid-air abilities
+  public shieldAbilityUsed: boolean = false;
+  public fireDashFrames: number = 0;
+  public bubbleDropActive: boolean = false;
+  public lightningJumpFlashFrames: number = 0;
+
   // 360-degree Loop Track Attachment
   public activeLoop: LoopStructure | null = null;
   public loopTheta: number = 0; // radians around circle (PI/2 = bottom)
@@ -129,12 +135,26 @@ export class SonicGameEngine {
   private dropSoundCooldown: number = 0;
 
   // Live Hot-Patch State from Firebase Firestore
+  public readonly appliedSystemUpdateId: string = 'STS.C.C.2143.7EA';
+  public enhancedGraphics: boolean = true;
   public activeUpdateManifest: GameUpdateManifest | null = null;
   public liveAssets: LiveAssetBundle = createEmptyAssetBundle();
   private appliedStagePatchVersion: string | null = null;
   private assetHydrationSeq: number = 0;
   private updateNoticeFrames: number = 0;
   private lastBannerVersion: string | null = null;
+  private zoneTitleCardFrames: number = 0;
+  private readonly zoneTitleCardDuration: number = 140;
+  private airComboCount: number = 0;
+  private afterimages: Array<{
+    x: number;
+    y: number;
+    facing: 'left' | 'right';
+    state: PlayerActionState;
+    angle: number;
+    alpha: number;
+    tint: string;
+  }> = [];
 
   // Callbacks to React UI
   public onStatsUpdate?: (stats: GameStats) => void;
@@ -334,6 +354,13 @@ export class SonicGameEngine {
     this.camera.setViewport(width, height);
   }
 
+  public setEnhancedGraphics(enabled: boolean) {
+    this.enhancedGraphics = enabled;
+    if (!enabled) {
+      this.afterimages = [];
+    }
+  }
+
   public startNewGame(stageId: string, character: CharacterId, difficulty: GameDifficulty) {
     this.character = character;
     this.difficulty = difficulty;
@@ -362,6 +389,7 @@ export class SonicGameEngine {
     this.checkpointTimeFrames = 0;
     this.resetPlayerToCheckpoint(true);
     if (playMusic) {
+      this.zoneTitleCardFrames = this.zoneTitleCardDuration;
       this.sound.playMusic(this.stage.musicTrack as SonicMusicTrack, true);
     }
     this.emitStats();
@@ -387,6 +415,10 @@ export class SonicGameEngine {
     this.speedShoesFrames = 0;
     this.isSuper = false;
     this.shield = 'none';
+    this.shieldAbilityUsed = false;
+    this.fireDashFrames = 0;
+    this.bubbleDropActive = false;
+    this.lightningJumpFlashFrames = 0;
     this.rings = 0;
     this.airFrames = 1080;
     this.isUnderwater = false;
@@ -394,6 +426,8 @@ export class SonicGameEngine {
     this.scatteredRings = [];
     this.projectiles = [];
     this.rescuedAnimals = [];
+    this.afterimages = [];
+    this.airComboCount = 0;
     this.particles.clear();
     if (resetTime) {
       this.timeFrames = this.checkpointTimeFrames;
@@ -469,6 +503,52 @@ export class SonicGameEngine {
     if (this.loopCooldown > 0) this.loopCooldown--;
     if (this.invulnFrames > 0) this.invulnFrames--;
     if (this.dropSoundCooldown > 0) this.dropSoundCooldown--;
+    if (this.lightningJumpFlashFrames > 0) this.lightningJumpFlashFrames--;
+    if (this.zoneTitleCardFrames > 0) this.zoneTitleCardFrames--;
+
+    // Fade & sample high-speed motion afterimages
+    for (let i = this.afterimages.length - 1; i >= 0; i--) {
+      this.afterimages[i].alpha -= 0.055;
+      if (this.afterimages[i].alpha <= 0.03) {
+        this.afterimages.splice(i, 1);
+      }
+    }
+    const allowGhosts =
+      this.enhancedGraphics &&
+      this.activeUpdateManifest?.patchData?.visuals?.afterimages !== false;
+    if (
+      allowGhosts &&
+      this.actionState !== 'dead' &&
+      this.actionState !== 'hurt' &&
+      this.tick % 2 === 0 &&
+      (Math.hypot(this.vx, this.vy) >= 5.3 ||
+        this.isSuper ||
+        this.speedShoesFrames > 0 ||
+        this.fireDashFrames > 0)
+    ) {
+      const tint =
+        this.fireDashFrames > 0
+          ? '#ff8020'
+          : this.isSuper
+          ? '#fde047'
+          : this.character === 'tails'
+          ? '#fb923c'
+          : this.character === 'knuckles'
+          ? '#f87171'
+          : '#38bdf8';
+      this.afterimages.push({
+        x: this.px,
+        y: this.py,
+        facing: this.facing,
+        state: this.actionState,
+        angle: this.groundAngle,
+        alpha: 0.42,
+        tint,
+      });
+      if (this.afterimages.length > 6) {
+        this.afterimages.shift();
+      }
+    }
 
     // Timers: Speed Shoes, Invincibility, Super Sonic
     if (this.speedShoesFrames > 0) {
@@ -726,45 +806,102 @@ export class SonicGameEngine {
         this.isGliding = false;
         this.flyFuel = 210;
         this.dropDashCharged = false;
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.actionState = 'jump';
         this.sound.playJump();
         this.particles.emitJumpDust(this.px, this.py, dustColor, particleScale);
       }
     } else {
       // Airborne movement
-      if (controls.left) {
-        this.vx = Math.max(-maxTop, this.vx - AIR_ACC * mult);
-        this.facing = 'left';
-      } else if (controls.right) {
-        this.vx = Math.min(maxTop, this.vx + AIR_ACC * mult);
-        this.facing = 'right';
+      if (this.fireDashFrames > 0) {
+        this.fireDashFrames--;
+        this.vy = 0;
+        if (this.tick % 2 === 0) {
+          this.particles.emitFireTrail(this.px, this.py, particleScale);
+        }
+      } else {
+        if (controls.left) {
+          this.vx = Math.max(-maxTop, this.vx - AIR_ACC * mult);
+          this.facing = 'left';
+        } else if (controls.right) {
+          this.vx = Math.min(maxTop, this.vx + AIR_ACC * mult);
+          this.facing = 'right';
+        }
+
+        // Variable jump height cut
+        if (
+          !controls.jump &&
+          this.vy < -3.8 &&
+          this.actionState === 'jump' &&
+          !this.bubbleDropActive &&
+          this.lightningJumpFlashFrames === 0
+        ) {
+          this.vy = -3.8;
+        }
       }
 
-      // Variable jump height cut
-      if (!controls.jump && this.vy < -3.8 && this.actionState === 'jump') {
-        this.vy = -3.8;
+      // Classic Sonic 3 & Knuckles Elemental Shield Mid-Air Abilities!
+      const canUseElementalShield =
+        jumpJustPressed &&
+        !this.isSuper &&
+        !this.shieldAbilityUsed &&
+        (this.shield === 'flame' || this.shield === 'bubble' || this.shield === 'lightning') &&
+        (this.actionState === 'jump' || this.actionState === 'spring' || this.actionState === 'roll');
+
+      if (canUseElementalShield) {
+        this.shieldAbilityUsed = true;
+        this.isRolling = false;
+        this.dropDashCharged = false;
+        this.isGliding = false;
+        this.actionState = 'jump';
+
+        if (this.shield === 'flame') {
+          const dir = controls.left ? -1 : controls.right ? 1 : this.facing === 'right' ? 1 : -1;
+          this.facing = dir >= 0 ? 'right' : 'left';
+          this.fireDashFrames = 18;
+          this.vx = dir * (this.isUnderwater ? 6.0 : 8.8);
+          this.vy = 0;
+          this.sound.playFireDash();
+          this.camera.triggerShake(2.2, 6);
+          this.particles.emitFireBurst(this.px, this.py, dir, particleScale);
+        } else if (this.shield === 'bubble') {
+          this.bubbleDropActive = true;
+          this.vx *= 0.35;
+          this.vy = this.isUnderwater ? 5.6 : 8.2;
+          this.sound.playBubbleBounce(false);
+          this.particles.emitBubbleBurst(this.px, this.py, particleScale);
+        } else if (this.shield === 'lightning') {
+          this.vy = this.isUnderwater ? -4.6 : -6.4;
+          this.lightningJumpFlashFrames = 16;
+          this.sound.playLightningJump();
+          this.particles.emitLightningSparks(this.px, this.py, particleScale);
+        }
+      } else if (this.fireDashFrames === 0 && !this.bubbleDropActive) {
+        // Character Mid-Air Specials!
+        if (this.character === 'tails' && controls.jump && this.flyFuel > 0 && this.vy > -1.2) {
+          this.flyFuel--;
+          this.vy = Math.max(-2.2, this.vy - 0.35);
+          this.actionState = 'fly';
+        } else if (this.character === 'knuckles' && controls.jump && this.vy > 0.5) {
+          this.isGliding = true;
+          this.actionState = 'glide';
+          this.vy = Math.min(this.vy, 1.1);
+          this.vx = (this.facing === 'right' ? 1 : -1) * Math.max(Math.abs(this.vx), 4.2);
+        } else if (this.character === 'sonic' && jumpJustPressed && this.actionState === 'jump') {
+          this.dropDashCharged = true;
+        }
       }
 
-      // Character Mid-Air Specials!
-      if (this.character === 'tails' && controls.jump && this.flyFuel > 0 && this.vy > -1.2) {
-        this.flyFuel--;
-        this.vy = Math.max(-2.2, this.vy - 0.35);
-        this.actionState = 'fly';
-      } else if (this.character === 'knuckles' && controls.jump && this.vy > 0.5) {
-        this.isGliding = true;
-        this.actionState = 'glide';
-        this.vy = Math.min(this.vy, 1.1);
-        this.vx = (this.facing === 'right' ? 1 : -1) * Math.max(Math.abs(this.vx), 4.2);
-      } else if (this.character === 'sonic' && jumpJustPressed && this.actionState === 'jump') {
-        this.dropDashCharged = true;
-      }
+      if (this.fireDashFrames === 0) {
+        // Air drag at peak of jump
+        if (this.vy < 0 && this.vy > -4) {
+          this.vx *= 0.96875;
+        }
 
-      // Air drag at peak of jump
-      if (this.vy < 0 && this.vy > -4) {
-        this.vx *= 0.96875;
+        this.vy = Math.min(12, this.vy + grav);
       }
-
-      this.vy = Math.min(12, this.vy + grav);
     }
 
     // Move horizontally & check walls
@@ -780,14 +917,33 @@ export class SonicGameEngine {
     this.py += this.vy;
     const hitFloor = this.resolveFloorCollision();
 
-    if (hitFloor && this.dropDashCharged && controls.jump) {
-      // Sonic Mania Drop Dash burst on landing!
-      this.dropDashCharged = false;
-      this.isRolling = true;
-      this.gsp = (this.facing === 'right' ? 1 : -1) * 8.5;
-      this.vx = this.gsp;
-      this.sound.playSpinDashRelease();
-      this.particles.emitSpinDashDust(this.px, this.py + 12, this.facing, 3);
+    if (hitFloor && this.bubbleDropActive) {
+      // Classic Bubble Bounce slam rebounds high and re-arms mid-air bounce!
+      this.bubbleDropActive = false;
+      this.grounded = false;
+      this.isRolling = false;
+      this.actionState = 'jump';
+      this.vy = this.isUnderwater ? -5.8 : -7.8;
+      this.shieldAbilityUsed = false;
+      this.sound.playBubbleBounce(true);
+      this.camera.triggerShake(2.0, 6);
+      this.particles.emitBubbleBurst(this.px, this.py + 12, particleScale);
+    } else if (hitFloor && this.fireDashFrames > 0) {
+      // Keep gliding horizontally through the rest of Fireball Dash when skimming a floor
+      this.grounded = false;
+    } else if (hitFloor) {
+      this.shieldAbilityUsed = false;
+      this.fireDashFrames = 0;
+      this.bubbleDropActive = false;
+      if (this.dropDashCharged && controls.jump) {
+        // Sonic Mania Drop Dash burst on landing!
+        this.dropDashCharged = false;
+        this.isRolling = true;
+        this.gsp = (this.facing === 'right' ? 1 : -1) * 8.5;
+        this.vx = this.gsp;
+        this.sound.playSpinDashRelease();
+        this.particles.emitSpinDashDust(this.px, this.py + 12, this.facing, 3);
+      }
     }
 
     // Clamp to world boundaries (or Boss Arena!)
@@ -917,12 +1073,14 @@ export class SonicGameEngine {
         this.px = (txLeft + 1) * 16 + 10;
         this.vx = 0;
         this.gsp = 0;
+        this.fireDashFrames = 0;
       }
       const rightTile = this.stage.tiles[tyMid]?.[txRight];
       if (rightTile && rightTile.kind === 'solid' && !rightTile.collapsed && this.vx > 0) {
         this.px = txRight * 16 - 10;
         this.vx = 0;
         this.gsp = 0;
+        this.fireDashFrames = 0;
       }
     }
   }
@@ -1028,6 +1186,23 @@ export class SonicGameEngine {
       }
     }
 
+    // High-speed Hydroplaning / Water Skimming across water surface!
+    if (
+      this.stage.waterLevelY !== null &&
+      footY >= this.stage.waterLevelY - 2 &&
+      this.py <= this.stage.waterLevelY + 6 &&
+      (Math.abs(this.vx) >= 5.8 || this.isSuper) &&
+      (this.vy >= 0 || this.grounded)
+    ) {
+      if (bestSurfaceY === null || this.stage.waterLevelY < bestSurfaceY) {
+        bestSurfaceY = this.stage.waterLevelY;
+        bestAngle = 0;
+        if (this.tick % 4 === 0) {
+          this.particles.emitWaterSplash(this.px, this.stage.waterLevelY);
+        }
+      }
+    }
+
     if (hitHazard) {
       this.damagePlayer();
       return false;
@@ -1042,6 +1217,7 @@ export class SonicGameEngine {
         this.gsp = this.vx * Math.cos(bestAngle) + this.vy * Math.sin(bestAngle);
         this.actionState = Math.abs(this.gsp) > 0.4 ? 'run' : 'idle';
         this.isGliding = false;
+        this.airComboCount = 0;
       }
       this.vy = 0;
       return true;
@@ -1119,11 +1295,19 @@ export class SonicGameEngine {
           this.actionState === 'jump' ||
           this.actionState === 'roll' ||
           this.actionState === 'spindash' ||
+          this.fireDashFrames > 0 ||
+          this.bubbleDropActive ||
           this.isSuper ||
           this.isGliding;
         if (isAttacking || this.vy > 0.5) {
           m.broken = true;
-          if (!this.grounded && this.vy > 0) {
+          if (this.bubbleDropActive) {
+            this.bubbleDropActive = false;
+            this.shieldAbilityUsed = false;
+            this.vy = -6.8;
+            this.sound.playBubbleBounce(true);
+            this.particles.emitBubbleBurst(mx, my);
+          } else if (!this.grounded && this.vy > 0) {
             this.vy = -4.5;
           }
           this.sound.playBadnikPop();
@@ -1143,6 +1327,9 @@ export class SonicGameEngine {
         this.grounded = false;
         this.activeLoop = null;
         this.isRolling = false;
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.actionState = 'spring';
         if (sp.dir === 'up') {
           this.vy = -sp.power;
@@ -1211,20 +1398,36 @@ export class SonicGameEngine {
         break;
       case 'shield_classic':
         this.shield = 'classic';
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.sound.playShield();
+        this.particles.emitScoreText('ESCUDO', x - 14, y - 18, '#60c4ff');
         break;
       case 'shield_flame':
         this.shield = 'flame';
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.sound.playShield();
+        this.particles.emitScoreText('FOGO', x - 10, y - 18, '#ff8830');
         break;
       case 'shield_bubble':
         this.shield = 'bubble';
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.airFrames = 1080;
         this.sound.playShield();
+        this.particles.emitScoreText('BOLHA', x - 12, y - 18, '#58f0e0');
         break;
       case 'shield_lightning':
         this.shield = 'lightning';
+        this.shieldAbilityUsed = false;
+        this.fireDashFrames = 0;
+        this.bubbleDropActive = false;
         this.sound.playShield();
+        this.particles.emitScoreText('RAIO', x - 10, y - 18, '#ffe840');
         break;
       case 'speed_shoes':
         this.speedShoesFrames = 900; // 15s
@@ -1269,6 +1472,8 @@ export class SonicGameEngine {
       this.actionState === 'roll' ||
       this.actionState === 'spindash' ||
       this.actionState === 'glide' ||
+      this.fireDashFrames > 0 ||
+      this.bubbleDropActive ||
       this.invincibleFrames > 0 ||
       this.isSuper ||
       Boolean(this.activeLoop);
@@ -1316,14 +1521,30 @@ export class SonicGameEngine {
       if (Math.abs(this.px - b.x) < 18 && Math.abs(this.py - b.y) < 18) {
         if (isAttacking) {
           b.alive = false;
-          if (!this.grounded && this.vy > 0) {
+          if (this.bubbleDropActive) {
+            this.bubbleDropActive = false;
+            this.shieldAbilityUsed = false;
+            this.vy = -6.8;
+            this.sound.playBubbleBounce(true);
+            this.particles.emitBubbleBurst(b.x, b.y);
+          } else if (!this.grounded && this.vy > 0) {
             this.vy = -5.4;
           }
-          const enemyPts = this.activeUpdateManifest?.patchData?.gameplay?.enemyScore ?? 100;
+          const baseEnemyPts = this.activeUpdateManifest?.patchData?.gameplay?.enemyScore ?? 100;
+          const comboMult = !this.grounded ? [1, 2, 5, 10][Math.min(3, this.airComboCount)] : 1;
+          if (!this.grounded) {
+            this.airComboCount++;
+          }
+          const enemyPts = baseEnemyPts * comboMult;
           this.addScore(enemyPts);
           this.sound.playBadnikPop();
           this.particles.emitBadnikExplosion(b.x, b.y);
-          this.particles.emitScoreText(String(enemyPts), b.x - 8, b.y - 16);
+          this.particles.emitScoreText(
+            comboMult > 1 ? `${enemyPts} x${comboMult}!` : String(enemyPts),
+            b.x - 10,
+            b.y - 16,
+            comboMult > 1 ? '#fde047' : '#ffffff'
+          );
           const kinds: Array<RescuedAnimal['kind']> = ['flicky', 'ricky', 'pocky'];
           this.rescuedAnimals.push({
             x: b.x,
@@ -1383,7 +1604,13 @@ export class SonicGameEngine {
       p.y += p.vy;
 
       if (!p.fromPlayer && Math.hypot(this.px - p.x, this.py - p.y) < 14) {
-        if (this.shield === 'flame' || this.shield === 'bubble' || this.isSuper || this.invincibleFrames > 0) {
+        if (
+          this.shield === 'flame' ||
+          this.shield === 'bubble' ||
+          this.shield === 'lightning' ||
+          this.isSuper ||
+          this.invincibleFrames > 0
+        ) {
           this.projectiles.splice(i, 1);
           continue;
         }
@@ -1483,13 +1710,23 @@ export class SonicGameEngine {
         this.actionState === 'jump' ||
         this.actionState === 'roll' ||
         this.actionState === 'spindash' ||
+        this.fireDashFrames > 0 ||
+        this.bubbleDropActive ||
         this.isSuper ||
         this.invincibleFrames > 0;
       if (attacking && boss.invulnTimer === 0) {
         boss.hp--;
         boss.hitFlash = 18;
         boss.invulnTimer = 26;
-        this.vy = -5.2;
+        if (this.bubbleDropActive) {
+          this.bubbleDropActive = false;
+          this.shieldAbilityUsed = false;
+          this.vy = -6.8;
+          this.particles.emitBubbleBurst(boss.x, boss.y);
+        } else {
+          this.vy = -5.2;
+        }
+        this.fireDashFrames = 0;
         this.vx = -this.vx * 0.6;
         this.sound.playBossHit();
         this.camera.triggerShake(4, 12);
@@ -1553,6 +1790,10 @@ export class SonicGameEngine {
 
     if (this.shield !== 'none') {
       this.shield = 'none';
+      this.shieldAbilityUsed = false;
+      this.fireDashFrames = 0;
+      this.bubbleDropActive = false;
+      this.lightningJumpFlashFrames = 0;
       this.invulnFrames = 110;
       this.actionState = 'hurt';
       this.grounded = false;
@@ -1602,6 +1843,10 @@ export class SonicGameEngine {
     this.vx = 0;
     this.vy = -6.8;
     this.shield = 'none';
+    this.shieldAbilityUsed = false;
+    this.fireDashFrames = 0;
+    this.bubbleDropActive = false;
+    this.lightningJumpFlashFrames = 0;
     this.isSuper = false;
     this.sound.playHurt();
   }
@@ -1692,6 +1937,7 @@ export class SonicGameEngine {
       activePatchNotes: this.activeUpdateManifest?.notes ?? null,
       hudAccent: this.activeUpdateManifest?.patchData?.visuals?.hudAccent ?? null,
       motd: this.activeUpdateManifest?.patchData?.gameplay?.motd ?? null,
+      appliedSystemUpdateId: this.appliedSystemUpdateId,
     };
   }
 
@@ -1699,10 +1945,56 @@ export class SonicGameEngine {
     this.onStatsUpdate?.(this.getStats());
   }
 
+  private findGroundShadowY(): number | null {
+    const tx = Math.floor(this.px / 16);
+    if (tx < 0 || tx >= this.stage.widthTiles) return null;
+    const localCol = Math.max(0, Math.min(15, Math.floor(this.px - tx * 16)));
+    const startTy = Math.max(0, Math.floor((this.py + 12) / 16));
+    const endTy = Math.min(this.stage.heightTiles - 1, startTy + 6);
+    let bestY: number | null = null;
+
+    for (let ty = startTy; ty <= endTy; ty++) {
+      const tile = this.stage.tiles[ty]?.[tx];
+      if (!tile || tile.kind === 'empty' || tile.collapsed) continue;
+      if (
+        tile.kind === 'solid' ||
+        tile.kind === 'ice' ||
+        tile.kind === 'collapse' ||
+        tile.kind === 'platform' ||
+        tile.kind === 'bridge' ||
+        tile.kind === 'lava'
+      ) {
+        bestY = ty * 16;
+        break;
+      }
+      if (tile.kind === 'slope' && tile.heights) {
+        const colH = tile.heights[localCol] ?? 0;
+        if (colH > 0) {
+          bestY = ty * 16 + (16 - colH);
+          break;
+        }
+      }
+    }
+
+    for (const plat of this.stage.platforms) {
+      if (this.px >= plat.x && this.px <= plat.x + plat.width && plat.y >= this.py + 12) {
+        if (bestY === null || plat.y < bestY) {
+          bestY = plat.y;
+        }
+      }
+    }
+    return bestY;
+  }
+
   public render(ctx: CanvasRenderingContext2D) {
     const camX = this.camera.renderX;
     const camY = this.camera.renderY;
-    const visuals = this.activeUpdateManifest?.patchData?.visuals;
+    const rawVisuals = this.activeUpdateManifest?.patchData?.visuals;
+    const visuals = {
+      ...rawVisuals,
+      enhancedGraphics:
+        this.enhancedGraphics && rawVisuals?.enhancedGraphics !== false,
+    };
 
     this.renderer.drawStage(
       ctx,
@@ -1720,6 +2012,21 @@ export class SonicGameEngine {
     );
 
     if (this.screenState !== 'TITLE_MENU') {
+      if (!this.grounded && this.enhancedGraphics && this.actionState !== 'dead') {
+        const shadowY = this.findGroundShadowY();
+        if (shadowY !== null) {
+          this.renderer.drawGroundShadow(
+            ctx,
+            this.px - camX,
+            shadowY - camY,
+            shadowY - (this.py + 14)
+          );
+        }
+      }
+      if (this.enhancedGraphics && this.afterimages.length > 0) {
+        this.renderer.drawAfterimages(ctx, this.afterimages, camX, camY);
+      }
+
       this.renderer.drawCharacter(
         ctx,
         this.character,
@@ -1732,11 +2039,32 @@ export class SonicGameEngine {
         this.shield,
         this.isSuper,
         this.invulnFrames,
-        this.speedShoesFrames > 0
+        this.speedShoesFrames > 0,
+        {
+          fireDash: this.fireDashFrames > 0,
+          bubbleDrop: this.bubbleDropActive,
+          lightningFlash: this.lightningJumpFlashFrames > 0,
+        }
       );
     }
 
     this.particles.render(ctx, camX, camY, this.viewWidth, this.viewHeight);
+
+    if (
+      this.screenState === 'PLAYING' &&
+      this.enhancedGraphics &&
+      this.zoneTitleCardFrames > 0
+    ) {
+      this.renderer.drawZoneTitleCard(
+        ctx,
+        this.stage.zoneName,
+        this.stage.actNumber,
+        this.zoneTitleCardFrames,
+        this.zoneTitleCardDuration,
+        this.viewWidth,
+        this.viewHeight
+      );
+    }
 
     // Canvas-level Patch Version & Temporary "UPDATE APLICADO" Badge
     if (this.activeUpdateManifest && this.screenState === 'PLAYING') {

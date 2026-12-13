@@ -122,7 +122,10 @@ export const GameCanvas: React.FC = () => {
     widescreen: true,
     scanlines: true,
     showTouchControls: false,
+    renderScale: 2,
+    enhancedGraphics: true,
   });
+  const settingsRenderScaleRef = useRef<number>(2);
 
   // Detect touch device automatically on first mount
   useEffect(() => {
@@ -202,9 +205,11 @@ export const GameCanvas: React.FC = () => {
     const viewW = settings.widescreen ? 400 : 320;
     const viewH = 224;
     engine.setViewportSize(viewW, viewH);
+    engine.setEnhancedGraphics(settings.enhancedGraphics);
     engine.sound.setVolume(settings.volume);
     engine.sound.setMusicEnabled(settings.musicEnabled);
     engine.sound.sfxEnabled = settings.sfxEnabled;
+    settingsRenderScaleRef.current = settings.renderScale;
   }, [engine, settings]);
 
   // Keyboard Listeners
@@ -338,7 +343,7 @@ export const GameCanvas: React.FC = () => {
         const patchScale =
           typeof rawPatchScale === 'number' && Number.isFinite(rawPatchScale)
             ? Math.max(1, Math.min(4, rawPatchScale))
-            : 1;
+            : Math.max(1, Math.min(4, settingsRenderScaleRef.current));
         const dpr = Math.max(1, window.devicePixelRatio || 1);
         const effectiveScale = Math.min(8, Math.round(patchScale * dpr * 100) / 100);
         const targetW = Math.max(1, Math.round(engine.viewWidth * effectiveScale));
@@ -425,7 +430,7 @@ export const GameCanvas: React.FC = () => {
   const patchRenderScale =
     typeof rawPatchRenderScale === 'number' && Number.isFinite(rawPatchRenderScale)
       ? Math.max(1, Math.min(4, rawPatchRenderScale))
-      : 1;
+      : Math.max(1, Math.min(4, settings.renderScale));
   const effectiveRenderScale = Math.min(
     8,
     Math.round(patchRenderScale * devicePixelRatio * 100) / 100

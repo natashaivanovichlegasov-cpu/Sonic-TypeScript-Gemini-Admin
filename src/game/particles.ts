@@ -216,6 +216,80 @@ export class ParticleSystem {
     }
   }
 
+  public emitFireBurst(x: number, y: number, dir: number, scale: number = 1) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    for (let i = 0; i < 12; i++) {
+      const spreadY = (Math.random() - 0.5) * 2.6;
+      const spdX = -dir * (1.2 + Math.random() * 2.6);
+      this.particles.push({
+        type: 'badnik_explosion',
+        x: x + (Math.random() - 0.5) * 8,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: spdX,
+        vy: spreadY,
+        life: 0,
+        maxLife: 16 + Math.floor(Math.random() * 6),
+        size: Math.max(3, Math.round((4 + Math.random() * 3) * safeScale)),
+        color: i % 2 === 0 ? '#ffe840' : '#ff7020',
+        secondaryColor: '#ff3010',
+      });
+    }
+  }
+
+  public emitFireTrail(x: number, y: number, scale: number = 1) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    this.particles.push({
+      type: 'badnik_explosion',
+      x: x + (Math.random() - 0.5) * 10,
+      y: y + (Math.random() - 0.5) * 10,
+      vx: (Math.random() - 0.5) * 0.6,
+      vy: -0.2 - Math.random() * 0.4,
+      life: 0,
+      maxLife: 11,
+      size: Math.max(3, Math.round(4 * safeScale)),
+      color: '#ff9820',
+      secondaryColor: '#ff3010',
+    });
+  }
+
+  public emitBubbleBurst(x: number, y: number, scale: number = 1) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    for (let i = 0; i < 10; i++) {
+      const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.3;
+      const spd = 1.4 + Math.random() * 1.5;
+      this.particles.push({
+        type: 'water_splash',
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 0.8,
+        life: 0,
+        maxLife: 22,
+        size: Math.max(2, Math.round((i % 2 === 0 ? 4 : 3) * safeScale)),
+        color: i % 2 === 0 ? '#40f0e0' : '#ffffff',
+      });
+    }
+  }
+
+  public emitLightningSparks(x: number, y: number, scale: number = 1) {
+    const safeScale = Math.max(0.5, Math.min(4, scale));
+    for (let i = 0; i < 10; i++) {
+      const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.25;
+      const spd = 1.8 + Math.random() * 1.6;
+      this.particles.push({
+        type: 'super_spark',
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        life: 0,
+        maxLife: 16,
+        size: Math.max(2, Math.round(3.5 * safeScale)),
+        color: i % 2 === 0 ? '#ffe838' : '#70f8ff',
+      });
+    }
+  }
+
   public emitScoreText(text: string, x: number, y: number, color: string = '#ffffff') {
     this.particles.push({
       type: 'score_text',

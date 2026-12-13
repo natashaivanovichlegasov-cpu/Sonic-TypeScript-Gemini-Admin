@@ -13,6 +13,8 @@ export interface SonicSettings {
   widescreen: boolean;
   scanlines: boolean;
   showTouchControls: boolean;
+  renderScale: number;
+  enhancedGraphics: boolean;
 }
 
 interface SettingsModalProps {
@@ -108,6 +110,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           </div>
+
+          <div>
+            <span className="block text-slate-200 mb-2">Resolução Interna (Pixel Nitidez)</span>
+            <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-900 rounded-lg border border-slate-800">
+              {[1, 2, 3, 4].map(scaleVal => (
+                <button
+                  key={scaleVal}
+                  type="button"
+                  onClick={() => onChange({ renderScale: scaleVal })}
+                  className={`py-1.5 px-2 rounded-md text-xs font-semibold cursor-pointer ${
+                    settings.renderScale === scaleVal
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {scaleVal === 1 ? '1x' : `HD ${scaleVal}x`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between cursor-pointer">
+            <span className="text-slate-200">Melhorias Gráficas (Rastro & Cartão de Fase)</span>
+            <input
+              type="checkbox"
+              checked={settings.enhancedGraphics}
+              onChange={e => onChange({ enhancedGraphics: e.target.checked })}
+              className="w-4 h-4 accent-emerald-500 cursor-pointer"
+            />
+          </label>
 
           <label className="flex items-center justify-between cursor-pointer">
             <span className="text-slate-200">Linhas CRT Retrô</span>

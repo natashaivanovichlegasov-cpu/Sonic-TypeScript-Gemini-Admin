@@ -276,6 +276,9 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
     if (typeof raw.visuals.updateTitle === 'string') {
       out.visuals.updateTitle = raw.visuals.updateTitle.trim().slice(0, 80);
     }
+    if (typeof raw.visuals.updateCode === 'string') {
+      out.visuals.updateCode = raw.visuals.updateCode.trim().slice(0, 40);
+    }
     if (typeof raw.visuals.skyTop === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.visuals.skyTop)) {
       out.visuals.skyTop = raw.visuals.skyTop;
     }
@@ -296,6 +299,12 @@ function sanitizePatchData(raw: LivePatchData | undefined): LivePatchData {
     }
     if (typeof raw.visuals.renderScale === 'number' && Number.isFinite(raw.visuals.renderScale)) {
       out.visuals.renderScale = Math.max(1, Math.min(4, raw.visuals.renderScale));
+    }
+    if (typeof raw.visuals.afterimages === 'boolean') {
+      out.visuals.afterimages = raw.visuals.afterimages;
+    }
+    if (typeof raw.visuals.enhancedGraphics === 'boolean') {
+      out.visuals.enhancedGraphics = raw.visuals.enhancedGraphics;
     }
     if (typeof raw.visuals.bannerSvgPath === 'string') {
       out.visuals.bannerSvgPath = raw.visuals.bannerSvgPath.trim().slice(0, 120);

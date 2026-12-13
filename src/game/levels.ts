@@ -229,6 +229,7 @@ function createGreenHillAct1(): SonicStageData {
   fillSolidRect(tiles, 0, floorTy, 26, heightTiles - 1);
   addRingRow(rings, nextId, 180, floorTy * 16 - 20, 5);
   monitors.push(makeMonitor(nextId(), 310, floorTy * 16 - 24, 'rings_10'));
+  monitors.push(makeMonitor(nextId(), 368, floorTy * 16 - 24, 'shield_flame'));
 
   // Smooth hill #1
   paintHillSlope(tiles, 26, floorTy, 14, 2.5);
@@ -239,6 +240,7 @@ function createGreenHillAct1(): SonicStageData {
   // Overhead platform with Shield Monitor
   fillSolidRect(tiles, 48, floorTy - 5, 55, floorTy - 5, 'platform');
   monitors.push(makeMonitor(nextId(), 51 * 16, (floorTy - 5) * 16 - 24, 'shield_classic'));
+  monitors.push(makeMonitor(nextId(), 60 * 16, floorTy * 16 - 24, 'shield_lightning'));
   springs.push(makeSpring(nextId(), 45 * 16, floorTy * 16 - 16, 'yellow', 'up'));
 
   // Collapsing bridge over stream gap
@@ -263,6 +265,7 @@ function createGreenHillAct1(): SonicStageData {
 
   // Post-loop cliff + checkpoint
   checkpoints.push({ id: nextId(), x: 112 * 16, y: floorTy * 16, activated: false, spinTimer: 0 });
+  monitors.push(makeMonitor(nextId(), 115 * 16, floorTy * 16 - 24, 'shield_bubble'));
   badniks.push(makeBadnik(nextId(), 'buzzbomber', 118 * 16, (floorTy - 5) * 16, 72));
   monitors.push(makeMonitor(nextId(), 122 * 16, floorTy * 16 - 24, 'speed_shoes'));
 

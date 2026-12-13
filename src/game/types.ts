@@ -309,6 +309,7 @@ export interface GameStats {
   activePatchNotes?: string | null;
   hudAccent?: string | null;
   motd?: string | null;
+  appliedSystemUpdateId?: string;
 }
 
 export interface LivePhysicsPatch {
@@ -329,6 +330,7 @@ export interface LiveGameplayPatch {
 
 export interface LiveVisualPatch {
   updateTitle?: string;
+  updateCode?: string;
   skyTop?: string;
   skyBottom?: string;
   hudAccent?: string;
@@ -336,6 +338,8 @@ export interface LiveVisualPatch {
   particleColor?: string;
   ringParticleColor?: string;
   renderScale?: number;
+  afterimages?: boolean;
+  enhancedGraphics?: boolean;
   bannerSvgPath?: string;
   backgroundImagePath?: string;
   playerSpritePath?: string;
